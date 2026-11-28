@@ -32,7 +32,18 @@ export class LocationHandlers {
     roomId: string,
     userInfo: UserInfo,
   ) {
-    const { placeName, lat, lng, address } = payload;
+    const { lat, lng, address } = payload;
+    // 공백뿐이거나 255자를 넘는 이름이 이기면 결과 저장이 거부된다. 처음부터 받지 않는다(후속 리뷰 FU-8)
+    const placeName =
+      typeof payload.placeName === 'string' ? payload.placeName.trim() : '';
+    if (placeName.length < 1 || placeName.length > 255) {
+      client.emit('action-rejected', {
+        reason: 'invalid',
+        stage: this.locationService.roomStore.getStage(roomId),
+        message: '장소 이름은 1–255자로 입력해 주세요.',
+      });
+      return;
+    }
 
     this.locationService.addCandidate({
       roomId,
