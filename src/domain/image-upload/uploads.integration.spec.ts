@@ -55,6 +55,12 @@ describe('업로드 서명 발급', () => {
     expect(new URL(putUrl).searchParams.get('X-Amz-SignedHeaders')).toBe(
       'content-length;content-type;host',
     );
+    // 빈 본문 체크섬이 붙으면 실제 파일 PUT 이 거부될 수 있다(재리뷰 조건 2)
+    const params = Array.from(new URL(putUrl).searchParams.keys()).map((k) =>
+      k.toLowerCase(),
+    );
+    expect(params.filter((k) => k.startsWith('x-amz-checksum'))).toEqual([]);
+    expect(params).not.toContain('x-amz-sdk-checksum-algorithm');
   });
 
   it('이미지가 아니거나 크기가 없거나 10MB 를 넘으면 400', async () => {
