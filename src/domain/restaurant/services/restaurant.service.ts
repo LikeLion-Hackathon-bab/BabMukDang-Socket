@@ -12,6 +12,10 @@ type RestaurantSearchResult = {
 @Injectable()
 export class RestaurantService extends BaseService<RestaurantStore> {
   private readonly logger = new Logger(RestaurantService.name);
+  /** 방별 진행 중인 초기화(Kakao 검색) */
+  private readonly inflight = new Map<string, Promise<RestaurantStore>>();
+  /** Kakao 검색 시간 제한. 응답이 없으면 실패로 끝내 D2 안내가 나가게 한다(M4) */
+  searchTimeoutMs = 5000;
   constructor(readonly roomStore: RoomStoreService) {
     super(roomStore);
     const eventEmitter = this.roomStore.getEventEmitter();
@@ -53,6 +57,8 @@ export class RestaurantService extends BaseService<RestaurantStore> {
           })
           .catch((error: unknown) => {
             this.logger.error('Failed to load restaurant choices', error);
+            // 같은 방의 다른 검색이 이미 성공했으면 빈 목록을 방송하지 않는다(리뷰 608d164 M3)
+            if (this.roomStore.getRoom(roomId)?.restaurant) return;
             // 검색이 실패해도 화면이 멈추지 않게 빈 후보와 안내를 보낸다(socket-tests D2).
             // room.restaurant 는 비워 둬서 재접속·다음 요청 때 검색을 다시 한다.
             eventEmitter.emit('initial-state-response', {
@@ -102,9 +108,9 @@ export class RestaurantService extends BaseService<RestaurantStore> {
     if (room.stage !== 'restaurant') {
       this.throwError('Room is not in restaurant stage', roomId);
     }
-    if (!room.restaurant) {
-      room.restaurant = await this.createInitialState(roomId);
-    }
+    if (!room.restaurant) await this.initializeStep(roomId);
+    if (!room.restaurant)
+      this.throwError('Restaurant state not initialized', roomId);
     updateFn(room.restaurant);
     this.roomStore.bump(room);
     return room.restaurant;
@@ -114,8 +120,20 @@ export class RestaurantService extends BaseService<RestaurantStore> {
     if (!room) {
       this.throwError('Room not found', roomId);
     }
-    room.restaurant = await this.createInitialState(roomId);
-    return room.restaurant;
+    // 같은 방의 Kakao 검색이 진행 중이면 그 결과를 같이 쓴다. 단계 진입 직후 재접속하면
+    // 검색이 두 번 돌아 늦게 끝난 쪽이 후보·선택을 덮거나 실패를 방송했다(M3, followups FU-1)
+    let pending = this.inflight.get(roomId);
+    if (!pending) {
+      pending = this.createInitialState(roomId)
+        .then((state) => {
+          if (this.roomStore.getRoom(roomId) === room && !room.restaurant)
+            room.restaurant = state;
+          return room.restaurant ?? state;
+        })
+        .finally(() => this.inflight.delete(roomId));
+      this.inflight.set(roomId, pending);
+    }
+    return pending;
   }
   async resetStep(roomId: string): Promise<void> {
     const room = this.roomStore.getRoom(roomId);
@@ -196,6 +214,7 @@ export class RestaurantService extends BaseService<RestaurantStore> {
     }
     const response = await fetch(`${url}?${new URLSearchParams(query)}`, {
       headers,
+      signal: AbortSignal.timeout(this.searchTimeoutMs),
     });
     if (!response.ok)
       throw new Error(`Restaurant search failed (${response.status})`);
