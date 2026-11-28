@@ -194,6 +194,27 @@ export class RoomHandlers {
 
   handleInitialStateResponse(server: Server) {
     const emitter = this.roomService.getEventEmitter();
+    // 도메인 서비스가 화면에 알릴 일(예: 식당 검색 실패). action-rejected 와 같은 모양으로 보낸다
+    emitter.on(
+      'room-notice',
+      ({
+        roomId,
+        target,
+        reason,
+        stage,
+        message,
+      }: {
+        roomId: string;
+        target?: string;
+        reason: string;
+        stage: string;
+        message: string;
+      }) => {
+        server
+          .to(target ?? roomId)
+          .emit('action-rejected', { reason, stage, message });
+      },
+    );
     emitter.on(
       'initial-state-response',
       ({
