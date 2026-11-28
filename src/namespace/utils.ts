@@ -26,10 +26,12 @@ export const verifyToken = (
   jwtService: JwtService,
 ): TokenDto => {
   try {
-    const verify = jwtService.verify<TokenDto>(token, {
+    const verify = jwtService.verify<TokenDto & { typ?: string }>(token, {
       secret: process.env.JWT_SECRET,
+      algorithms: ['HS256', 'HS384', 'HS512'],
     });
-    if (!verify) {
+    // 리프레시 토큰(typ:"refresh", 같은 키·sub)과 만료 없는 토큰은 받지 않는다(재리뷰 R2-4)
+    if (!verify || verify.typ === 'refresh' || typeof verify.exp !== 'number') {
       throw new UnauthorizedException('인증이 유효하지 않습니다.');
     }
     return verify;

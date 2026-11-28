@@ -30,12 +30,15 @@ export interface QaClient {
 }
 
 export function token(userId: string, username = `user${userId}`): string {
-  return new JwtService({ secret: QA_ENV.JWT_SECRET }).sign({
-    sub: userId,
-    username,
-    role: 'user',
-    email: `${userId}@qa.test`,
-  });
+  return new JwtService({ secret: QA_ENV.JWT_SECRET }).sign(
+    {
+      sub: userId,
+      username,
+      role: 'ROLE_MEMBER',
+      email: `${userId}@qa.test`,
+    },
+    { expiresIn: '1h' },
+  );
 }
 
 export function connectUser(
