@@ -43,8 +43,10 @@ export const SIGNED_UPLOAD_HEADERS = new Set([
 ]);
 
 export class S3Service {
-  private articleS3 = new S3Client(s3ClientConfig());
-  private profileS3 = new S3Client(s3ClientConfig());
+  // 설정은 한 번만 만든다. 두 번 부르면 키 설정 경고가 기동 때 두 번 찍혔다(재리뷰 R2-13)
+  private readonly config = s3ClientConfig();
+  private articleS3 = new S3Client(this.config);
+  private profileS3 = new S3Client(this.config);
   private articleBucket = process.env.S3_ARTICLE_BUCKET!;
   private profileBucket = process.env.S3_PROFILE_BUCKET!;
 
