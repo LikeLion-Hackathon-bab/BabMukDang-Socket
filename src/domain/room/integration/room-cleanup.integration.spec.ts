@@ -64,11 +64,26 @@ describe('cleanupInactiveRooms', () => {
     expect(store.cleanupInactiveRooms(left + 11 * MIN)).toBe(1);
   });
 
-  it('진행 중인 방은 7일 동안 둔다. 끝난 방으로 기록하지 않는다', () => {
+  it('진행 중인 방은 스냅샷 보관 기간(3일) 동안 둔다. 끝난 방으로 기록하지 않는다', () => {
     const { store, R, t0 } = seeded('menu');
-    expect(store.cleanupInactiveRooms(t0 + 6 * 24 * 60 * MIN)).toBe(0);
-    expect(store.cleanupInactiveRooms(t0 + 8 * 24 * 60 * MIN)).toBe(1);
+    expect(store.activeIdleMs).toBe(3 * 24 * 60 * MIN);
+    expect(store.cleanupInactiveRooms(t0 + 2 * 24 * 60 * MIN)).toBe(0);
+    expect(store.cleanupInactiveRooms(t0 + 4 * 24 * 60 * MIN)).toBe(1);
     expect(store.isFinished(R, '1')).toBe(false);
+  });
+
+  it('다른 경로로 지워진 방의 접속 기록은 남지 않는다', () => {
+    const { store, R } = seeded('finish');
+    const lastSeen = (store as unknown as { lastSeen: Map<string, number> })
+      .lastSeen;
+    store.noteConnected(R);
+    expect(lastSeen.has(R)).toBe(true);
+    // 방이 먼저 지워지고(finish 전원 준비, closeRoom, leave) 소켓이 나중에 끊긴다
+    store.deleteRoom(R);
+    expect(lastSeen.has(R)).toBe(false);
+    store.noteDisconnected(R);
+    expect(lastSeen.has(R)).toBe(false);
+    expect(store.getConnectionCount(R)).toBe(0);
   });
 
   it('카운트다운 중이거나 전이 중인 방은 건드리지 않는다', () => {
