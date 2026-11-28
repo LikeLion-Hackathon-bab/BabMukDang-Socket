@@ -10,6 +10,8 @@ export interface MenuStore {
 export interface MenuRecommendation {
   code: Id;
   label: string;
+  /** 메뉴판에서 AI 추천으로 온 후보면 true, 기본 메뉴로 채운 후보면 false */
+  recommended?: boolean;
 }
 
 // recommendations": [

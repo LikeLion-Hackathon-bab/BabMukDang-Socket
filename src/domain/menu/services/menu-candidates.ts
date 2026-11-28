@@ -52,6 +52,7 @@ export function isBallotMenu(
 /**
  * 추천 순서를 지키며 음식이 아닌 것·중복·제외 메뉴를 빼고 size 개를 고른다.
  * 모자라면 다음 추천 항목(이미 순서대로 본다), 그다음 FALLBACK_MENUS 로 채운다.
+ * 추천에서 온 후보는 recommended: true, 기본 메뉴는 false.
  */
 export function buildMenuBallot(
   recommended: Array<Partial<MenuRecommendation>> | undefined,
@@ -64,7 +65,7 @@ export function buildMenuBallot(
   const out: MenuRecommendation[] = [];
   const seenCodes = new Set<string>();
   const seenLabels = new Set<string>();
-  const take = (m: Partial<MenuRecommendation>) => {
+  const take = (m: Partial<MenuRecommendation>, fromAi: boolean) => {
     if (out.length >= size || !isBallotMenu(m)) return;
     const code = m.code!.trim();
     const label = m.label!.trim();
@@ -72,9 +73,10 @@ export function buildMenuBallot(
     if (excludedKeys.has(code) || excludedKeys.has(label)) return;
     seenCodes.add(code);
     seenLabels.add(label);
-    out.push({ code, label });
+    out.push({ code, label, recommended: fromAi });
   };
-  (recommended ?? []).forEach(take);
-  FALLBACK_MENUS.forEach(take);
+  // 추천 여부를 후보마다 붙여 화면이 'AI가 메뉴 추천을 했어요!' 를 판단하게 한다(#54)
+  (recommended ?? []).forEach((m) => take(m, true));
+  FALLBACK_MENUS.forEach((m) => take(m, false));
   return out;
 }
