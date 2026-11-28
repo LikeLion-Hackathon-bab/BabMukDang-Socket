@@ -51,9 +51,26 @@ export class RestaurantService extends BaseService<RestaurantStore> {
               },
             });
           })
-          .catch((error: unknown) =>
-            this.logger.error('Failed to load restaurant choices', error),
-          );
+          .catch((error: unknown) => {
+            this.logger.error('Failed to load restaurant choices', error);
+            // 검색이 실패해도 화면이 멈추지 않게 빈 후보와 안내를 보낸다(socket-tests D2).
+            // room.restaurant 는 비워 둬서 재접속·다음 요청 때 검색을 다시 한다.
+            eventEmitter.emit('initial-state-response', {
+              roomId,
+              stage,
+              initialState: {
+                initialRestaurants: [],
+                restaurantUserList: [],
+                searchFailed: true,
+              },
+            });
+            eventEmitter.emit('room-notice', {
+              roomId,
+              reason: 'search-failed',
+              stage,
+              message: '식당을 불러오지 못했어요. 잠시 뒤 다시 들어와 주세요.',
+            });
+          });
       },
     );
   }
