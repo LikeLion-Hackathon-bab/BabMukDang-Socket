@@ -165,6 +165,9 @@ describe('F55·F60 단계 결과 미확정 시 재선택', () => {
     };
     expect(checkStageOutcome(room, 'location-vote')?.reason).toBe('tie');
     room.location.votes.get('c1')!.add('3');
+    // 실제 흐름에서는 request-final-state 가 확정값을 먼저 채운다
+    expect(checkStageOutcome(room, 'location-vote')?.reason).toBe('no-votes');
+    room.final.location = { id: 'c1' } as never;
     expect(checkStageOutcome(room, 'location-vote')).toBeUndefined();
   });
 });

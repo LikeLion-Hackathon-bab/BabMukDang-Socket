@@ -15,11 +15,20 @@ export class TimeService extends BaseService<TimeStore> {
     const emitter = this.roomStore.getEventEmitter();
     emitter.on(
       'request-initial-state',
-      ({ roomId, stage }: { roomId: string; stage: InvitationStage }) => {
+      ({
+        roomId,
+        stage,
+        target,
+      }: {
+        roomId: string;
+        stage: InvitationStage;
+        target?: string;
+      }) => {
         if (stage !== 'time') return;
         this.logger.log(`Initialized time state for room ${roomId}`);
         emitter.emit('initial-state-response', {
           roomId,
+          target,
           stage: 'time',
           initialState: this.serialize(
             this.getStepState(roomId) ?? this.initializeStep(roomId),
