@@ -142,6 +142,9 @@ export class InvitationGateway
 
       // 사용자를 방에 추가
       if (userInfo && userInfo.userId && roomId) {
+        // 아무도 안 보는 방을 정리할 때 쓴다(cleanupInactiveRooms)
+        this.roomService.noteConnected(roomId);
+        (client.data as { counted?: boolean }).counted = true;
         // 채팅 메시지 전송
         const chatMessages = this.roomService.getChatMessages(roomId);
         client.emit('chat-messages', chatMessages);
@@ -209,6 +212,11 @@ export class InvitationGateway
       handler: 'handleDisconnect',
     });
     bound.log(`Client disconnected: ${client.id}`);
+    const data = client.data as { counted?: boolean } | undefined;
+    if (roomId && data?.counted) {
+      data.counted = false;
+      this.roomService.noteDisconnected(roomId);
+    }
     if (userInfo.userId && roomId) {
       this.server
         .to(roomId)
