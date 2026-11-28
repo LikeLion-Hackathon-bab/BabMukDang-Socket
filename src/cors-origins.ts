@@ -1,3 +1,5 @@
+import type { IncomingMessage } from 'node:http';
+
 /**
  * 허용할 화면 주소. CLIENT_ORIGIN 은 쉼표로 여러 개를 쓸 수 있고 빈 값은 무시한다(리뷰 S12).
  * HTTP CORS 와 Socket.IO 핸드셰이크가 같은 목록을 쓴다(보안 리뷰: Socket.IO origin '*').
@@ -27,4 +29,18 @@ export function socketCorsOrigin(
   // Origin 헤더가 없는 요청(서버 간·네이티브 클라이언트)은 CORS 대상이 아니다. 인증은 JWT 미들웨어가 한다
   if (!origin) return callback(null, true);
   callback(null, clientOrigins().includes(normalizeOrigin(origin)));
+}
+
+/**
+ * engine.io allowRequest 용. CORS 헤더는 WebSocket 연결을 막지 못하므로 핸드셰이크에서 Origin 을 직접 본다(재리뷰 R2-2).
+ * Origin 이 없는 요청(서버 간·네이티브)은 통과시키고 인증은 JWT 미들웨어가 한다.
+ */
+export function socketAllowRequest(
+  req: IncomingMessage,
+  callback: (err: string | null | undefined, success: boolean) => void,
+): void {
+  const origin = req.headers.origin;
+  if (!origin) return callback(null, true);
+  const ok = clientOrigins().includes(normalizeOrigin(origin));
+  callback(ok ? null : 'origin not allowed', ok);
 }
