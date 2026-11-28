@@ -87,8 +87,13 @@ export class RoomStoreService
   private sweepTimer?: NodeJS.Timeout;
   /** 끝난 방(finish, 저장 완료)을 아무도 안 보고 있으면 지우기까지 */
   finishedIdleMs = Number(process.env.ROOM_FINISHED_IDLE_MS) || 10 * 60_000;
-  /** 진행 중인 방을 아무도 안 보고 있으면 지우기까지. 다시 들어올 사람이 있어 길게 둔다 */
-  activeIdleMs = Number(process.env.ROOM_IDLE_MS) || 7 * 24 * 60 * 60_000;
+  /**
+   * 진행 중인 방을 아무도 안 보고 있으면 지우기까지. 다시 들어올 사람이 있어 길게 둔다.
+   * 기본은 스냅샷 보관 기간(ROOM_SNAPSHOT_TTL_SECONDS, 3일)과 같다. 더 길면 재시작 때 사라질 방이 메모리에만 남는다
+   */
+  activeIdleMs =
+    Number(process.env.ROOM_IDLE_MS) ||
+    (Number(process.env.ROOM_SNAPSHOT_TTL_SECONDS) || 3 * 24 * 3600) * 1000;
   sweepIntervalMs = 60_000;
 
   constructor(
@@ -414,6 +419,7 @@ export class RoomStoreService
     const room = this.rooms.get(roomId);
     if (room?.timeout) clearTimeout(room.timeout);
     const deleted = this.rooms.delete(roomId);
+    this.lastSeen.delete(roomId);
     if (this.restoreUncertain) this.deletedDuringRestore.add(roomId);
     this.dirty.delete(roomId);
     this.transitioning.delete(roomId);
@@ -664,7 +670,9 @@ export class RoomStoreService
     const n = (this.connections.get(roomId) ?? 0) - 1;
     if (n > 0) this.connections.set(roomId, n);
     else this.connections.delete(roomId);
-    this.lastSeen.set(roomId, Date.now());
+    // 이미 지워진 방이면 기록을 남기지 않는다. 정리는 남아 있는 방만 돈다
+    if (this.rooms.has(roomId)) this.lastSeen.set(roomId, Date.now());
+    else this.lastSeen.delete(roomId);
   }
 
   getConnectionCount(roomId: Id): number {
@@ -684,7 +692,7 @@ export class RoomStoreService
    * 아무도 연결돼 있지 않고 오래 조용한 방을 지운다(메모리 관리용).
    * - finish(저장 끝남): 마지막 사람이 탭을 닫고 finishedIdleMs 가 지나면 끝난 방으로 기록하고 지운다.
    *   늦게 다시 들어온 참여자는 Forbidden 대신 room-finished 를 받는다.
-   * - 그 밖의 단계: activeIdleMs(기본 7일) 동안 아무도 없으면 지운다.
+   * - 그 밖의 단계: activeIdleMs(기본 3일, 스냅샷 보관 기간과 같음) 동안 아무도 없으면 지운다.
    * 복원 중에는 지우지 않는다.
    */
   cleanupInactiveRooms(now = Date.now()): number {
@@ -699,7 +707,6 @@ export class RoomStoreService
       if (now - last < ttl) continue;
       if (finished) this.markFinished(roomId);
       this.deleteRoom(roomId);
-      this.lastSeen.delete(roomId);
       cleaned++;
       this.logger.log(
         `Cleaned up inactive room ${roomId} (stage ${room.stage}, idle ${Math.round((now - last) / 1000)}s)`,
