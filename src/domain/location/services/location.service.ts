@@ -351,8 +351,9 @@ export class LocationService extends BaseService<LocationStore> {
     lng: number;
     address: string;
     userId: string;
-  }): boolean {
+  }): { replaced?: LocationCandidateDto } {
     const state = this.getStepState(roomId);
+    let replaced: LocationCandidateDto | undefined;
 
     // 동일한 userId가 이미 후보를 2개 추가했다면, 가장 새로운 후보를 삭제하고 새로 들어온 후보로 대체
     if (state) {
@@ -362,7 +363,9 @@ export class LocationService extends BaseService<LocationStore> {
 
       if (userCandidates.length >= 2) {
         // 가장 새로운 후보를 찾기
-        const [newestCandidateId] = userCandidates[userCandidates.length - 1];
+        const [newestCandidateId, newest] =
+          userCandidates[userCandidates.length - 1];
+        replaced = newest as LocationCandidateDto;
         state.candidates.delete(newestCandidateId);
         state.votes.delete(newestCandidateId);
       }
@@ -388,7 +391,7 @@ export class LocationService extends BaseService<LocationStore> {
     this.logger.log(
       `Added candidate ${candidateId} (${placeName}) to room ${roomId}`,
     );
-    return true;
+    return { replaced };
   }
 
   /**
