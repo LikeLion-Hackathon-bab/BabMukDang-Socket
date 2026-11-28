@@ -23,7 +23,7 @@ describe('Socket.IO Origin 확인', () => {
   });
 
   const tryConnect = (origin?: string) =>
-    new Promise<'connected' | string>((resolve) => {
+    new Promise<string>((resolve) => {
       const s = io(`http://127.0.0.1:${port}/announcement`, {
         query: { roomId: '501' },
         auth: { token: token('1') },
