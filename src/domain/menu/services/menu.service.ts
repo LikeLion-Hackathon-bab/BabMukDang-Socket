@@ -12,6 +12,8 @@ export class MenuService extends BaseService<MenuStore> {
   private readonly logger = new Logger(MenuService.name);
   /** 방별 진행 중인 초기화 */
   private readonly inflight = new Map<string, Promise<MenuStore>>();
+  /** AI 추천 시간 제한. 넘으면 기본 메뉴로 메뉴판을 만든다(재리뷰 V1-4) */
+  recommendTimeoutMs = 5000;
 
   constructor(readonly roomStore: RoomStoreService) {
     super(roomStore);
@@ -48,8 +50,10 @@ export class MenuService extends BaseService<MenuStore> {
         stage: InvitationStage;
         target?: string;
       }) => {
-        const state = await this.getStepState(roomId);
         if (stage !== 'menu') return;
+        const state = await this.getStepState(roomId);
+        // 추천을 기다리는 동안 단계가 바뀌었으면 메뉴판을 보내지 않는다(재리뷰 V1-4)
+        if (this.roomStore.getRoom(roomId)?.stage !== 'menu') return;
         this.logger.log(`Initialized menu state for room ${roomId}`);
         emitter.emit('initial-state-response', {
           roomId,
@@ -147,7 +151,11 @@ export class MenuService extends BaseService<MenuStore> {
       pending = this.createInitialState(roomId)
         .then((initialState) => {
           // 기다리는 동안 방이 바뀌었거나(해산·재시드) 이미 채워졌으면 덮지 않는다
-          if (this.roomStore.getRoom(roomId) === room && !room.menu) {
+          if (
+            this.roomStore.getRoom(roomId) === room &&
+            room.stage === 'menu' &&
+            !room.menu
+          ) {
             room.menu = initialState;
             this.logger.log(`Initialized menu state for room ${roomId}`);
           }
@@ -436,7 +444,6 @@ export class MenuService extends BaseService<MenuStore> {
     const participants = this.roomStore.getParticipants(roomId);
     if (participants.size === 0) return [];
     const excludeMenus = this.roomStore.getFinalState(roomId)?.excludeMenu;
-    console.log('excludeMenus', excludeMenus);
     try {
       const response = (await fetch(
         `${process.env.FOOD_RECOMMEND_SERVER}/v1/recommend`,
@@ -450,6 +457,7 @@ export class MenuService extends BaseService<MenuStore> {
           headers: {
             'Content-Type': 'application/json',
           },
+          signal: AbortSignal.timeout(this.recommendTimeoutMs),
         },
       ).then((res) => res.json())) as MenuRecommendationResponseDto;
       return response.recommendations ?? [];
