@@ -44,6 +44,8 @@ export interface RoomStore {
   menu?: MenuStore;
   excludeMenu?: ExcludeMenuStore;
   final: FinalState;
+  /** 방금 나간 사람(userId → 나간 시각 ms). 늦게 온 시드가 다시 넣지 않게 한다(재리뷰 R2-5) */
+  departed?: Map<Id, number>;
 }
 
 export interface ExtendedParticipant extends Participant {
