@@ -7,6 +7,12 @@ export const ROOM_SNAPSHOT_STORE = 'ROOM_SNAPSHOT_STORE';
 export interface RoomSnapshotStore {
   readonly enabled: boolean;
   loadAll(roomIdPrefix: string): Promise<Array<[string, string]>>;
+  /** loadAll 과 같지만 실패(시간 초과·연결 실패)면 undefined. 빈 목록과 구분한다(리뷰 S3-(4)) */
+  tryLoadAll(
+    roomIdPrefix: string,
+  ): Promise<Array<[string, string]> | undefined>;
+  /** 방 하나. 없으면 null, 읽지 못하면 undefined */
+  get(roomId: string): Promise<string | null | undefined>;
   /** 성공하면 true. 실패해도 throw 하지 않는다(호출한 쪽이 다시 시도한다) */
   save(roomId: string, json: string): Promise<boolean>;
   remove(roomId: string): Promise<boolean>;
@@ -17,6 +23,12 @@ export class NoopRoomSnapshotStore implements RoomSnapshotStore {
   readonly enabled = false;
   loadAll() {
     return Promise.resolve([] as Array<[string, string]>);
+  }
+  tryLoadAll() {
+    return Promise.resolve([] as Array<[string, string]>);
+  }
+  get() {
+    return Promise.resolve(null);
   }
   save() {
     return Promise.resolve(true);
@@ -33,10 +45,26 @@ export class MemoryRoomSnapshotStore implements RoomSnapshotStore {
   /** 시험용: 다음 N 번의 save/remove 를 실패시킨다(Redis 순간 끊김) */
   failSaves = 0;
   failRemoves = 0;
-  loadAll(prefix: string) {
+  /** 시험용: 다음 N 번의 loadAll/get 을 실패시킨다(Redis 가 느린 순간의 재시작) */
+  failLoads = 0;
+  async loadAll(prefix: string) {
+    return (await this.tryLoadAll(prefix)) ?? [];
+  }
+  tryLoadAll(prefix: string) {
+    if (this.failLoads > 0) {
+      this.failLoads--;
+      return Promise.resolve(undefined);
+    }
     return Promise.resolve(
       Array.from(this.data.entries()).filter(([k]) => k.startsWith(prefix)),
     );
+  }
+  get(roomId: string) {
+    if (this.failLoads > 0) {
+      this.failLoads--;
+      return Promise.resolve(undefined);
+    }
+    return Promise.resolve(this.data.get(roomId) ?? null);
   }
   save(roomId: string, json: string) {
     if (this.failSaves > 0) {
@@ -108,6 +136,22 @@ export class RedisRoomSnapshotStore
   }
 
   async loadAll(roomIdPrefix: string): Promise<Array<[string, string]>> {
+    return (await this.tryLoadAll(roomIdPrefix)) ?? [];
+  }
+
+  async get(roomId: string): Promise<string | null | undefined> {
+    try {
+      await this.ready();
+      return await this.redis.get(this.key(roomId));
+    } catch (e) {
+      this.warn(`방 상태 읽기 실패(${roomId}): ${(e as Error).message}`);
+      return undefined;
+    }
+  }
+
+  async tryLoadAll(
+    roomIdPrefix: string,
+  ): Promise<Array<[string, string]> | undefined> {
     const work = (async () => {
       await this.ready();
       const keys: string[] = [];
@@ -143,9 +187,9 @@ export class RedisRoomSnapshotStore
       return await Promise.race([work, timeout]);
     } catch (e) {
       this.logger.warn(
-        `방 상태 복원 실패, 빈 상태로 시작: ${(e as Error).message}`,
+        `방 상태 복원 실패, 빈 상태로 시작하고 다시 시도합니다: ${(e as Error).message}`,
       );
-      return [];
+      return undefined;
     } finally {
       clearTimeout(timer);
     }

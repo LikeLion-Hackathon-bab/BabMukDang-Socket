@@ -29,7 +29,15 @@ export class ExcludeMenuService extends BaseService<ExcludeMenuStore> {
     });
     emitter.on(
       'request-initial-state',
-      ({ roomId, stage }: { roomId: string; stage: InvitationStage }) => {
+      ({
+        roomId,
+        stage,
+        target,
+      }: {
+        roomId: string;
+        stage: InvitationStage;
+        target?: string;
+      }) => {
         if (stage !== 'exclude-menu') return;
         this.logger.log(`Initialized exclude-menu state for room ${roomId}`);
         const recentMenu: Map<string, MenuRecommendation[]> =
@@ -40,6 +48,7 @@ export class ExcludeMenuService extends BaseService<ExcludeMenuStore> {
         }));
         emitter.emit('initial-state-response', {
           roomId,
+          target,
           stage: 'exclude-menu',
           initialState,
         });

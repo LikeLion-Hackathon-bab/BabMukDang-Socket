@@ -37,12 +37,21 @@ export class MenuService extends BaseService<MenuStore> {
     );
     emitter.on(
       'request-initial-state',
-      async ({ roomId, stage }: { roomId: string; stage: InvitationStage }) => {
+      async ({
+        roomId,
+        stage,
+        target,
+      }: {
+        roomId: string;
+        stage: InvitationStage;
+        target?: string;
+      }) => {
         const state = await this.getStepState(roomId);
         if (stage !== 'menu') return;
         this.logger.log(`Initialized menu state for room ${roomId}`);
         emitter.emit('initial-state-response', {
           roomId,
+          target,
           stage: 'menu',
           initialState: {
             availableMenus: state?.availableMenus || [],
