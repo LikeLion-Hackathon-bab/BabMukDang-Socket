@@ -15,11 +15,20 @@ export class DateService extends BaseService<DateStore> {
     const emitter = this.roomStore.getEventEmitter();
     emitter.on(
       'request-initial-state',
-      ({ roomId, stage }: { roomId: string; stage: InvitationStage }) => {
+      ({
+        roomId,
+        stage,
+        target,
+      }: {
+        roomId: string;
+        stage: InvitationStage;
+        target?: string;
+      }) => {
         if (stage !== 'date') return;
         this.logger.log(`Initialized date state for room ${roomId}`);
         emitter.emit('initial-state-response', {
           roomId,
+          target,
           stage: 'date',
           initialState: this.serialize(
             this.getStepState(roomId) ?? this.initializeStep(roomId),
