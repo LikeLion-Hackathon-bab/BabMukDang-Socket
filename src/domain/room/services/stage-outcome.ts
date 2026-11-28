@@ -8,6 +8,7 @@ import type { RoomStore } from '../types/room.type';
 export type StageRetryReason =
   | 'tie'
   | 'no-votes'
+  | 'no-candidates'
   | 'no-common-date'
   | 'no-common-time';
 
@@ -20,6 +21,7 @@ export interface StageRetry {
 export const STAGE_RETRY_MESSAGES: Record<StageRetryReason, string> = {
   tie: '동점이네요. 채팅을 통해 의견 조율을 해보세요! 대화 후에 다시 한 번 투표해주세요',
   'no-votes': '아직 아무도 고르지 않았어요. 하나 이상 골라 주세요',
+  'no-candidates': '아직 장소 후보가 없어요. 장소를 하나 이상 넣어 주세요',
   'no-common-date': '모두가 가능한 날짜가 없어요. 날짜를 다시 정할게요',
   'no-common-time': '모두가 가능한 시간대가 없어요. 날짜를 다시 정할게요',
 };
@@ -92,6 +94,11 @@ export function checkStageOutcome(
       return room.final.date ? undefined : retry('no-common-date', 'date');
     case 'time':
       return room.final.time ? undefined : retry('no-common-time', 'date');
+    case 'location':
+      // 후보가 없으면 투표 단계에서 고를 것이 없어 빠져나올 수 없다(재리뷰 N1)
+      return room.location?.candidates.size
+        ? undefined
+        : retry('no-candidates', 'location');
     case 'location-vote':
     case 'menu':
     case 'restaurant': {

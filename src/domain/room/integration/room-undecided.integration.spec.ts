@@ -306,3 +306,72 @@ describe('장소 투표 초기 상태의 votes', () => {
     expect(wire.initialState.voteState).toEqual({ c1: ['1', '2'], c2: [] });
   });
 });
+
+describe('재리뷰 N1·N2', () => {
+  it('N1: 장소 후보 없이 모두 준비하면 장소 단계에 남는다', async () => {
+    const store = new RoomStoreService(quiet as never, serverService);
+    const loc = new LocationService(store);
+    const ROOM = 'announcement:801';
+    seed(store, ROOM, ['1', '2']);
+    store.setStage(ROOM, 'location');
+    const { sent } = handlers(store);
+    store.updateParticipantReadyState(ROOM, '1', true);
+    store.updateParticipantReadyState(ROOM, '2', true);
+    await sleep(3300);
+    expect(store.getStage(ROOM)).toBe('location');
+    expect(
+      sent.filter((s) => s.ev === 'stage-changed').map((s) => s.payload),
+    ).toEqual([
+      expect.objectContaining({ stage: 'location', reason: 'no-candidates' }),
+    ]);
+
+    // 후보를 넣고 다시 모두 준비하면 투표 단계로 간다
+    loc.addCandidate({
+      roomId: ROOM,
+      placeName: '합정',
+      lat: 1,
+      lng: 2,
+      address: '합정',
+      userId: '1',
+    });
+    store.updateParticipantReadyState(ROOM, '1', true);
+    store.updateParticipantReadyState(ROOM, '2', true);
+    await sleep(3300);
+    expect(store.getStage(ROOM)).toBe('location-vote');
+  });
+
+  it('N2: 카운트다운 중 누가 나가 동점이 되면 첫 후보가 확정값으로 남지 않는다', async () => {
+    const store = new RoomStoreService(quiet as never, serverService);
+    const loc = new LocationService(store);
+    const ROOM = 'announcement:802';
+    seed(store, ROOM, ['1', '2', '3']);
+    store.setStage(ROOM, 'location');
+    for (const [name, user] of [
+      ['A', '1'],
+      ['B', '2'],
+    ])
+      loc.addCandidate({
+        roomId: ROOM,
+        placeName: name,
+        lat: 1,
+        lng: 1,
+        address: name,
+        userId: user,
+      });
+    store.setStage(ROOM, 'location-vote');
+    const [a, b] = loc.getCandidates(ROOM);
+    loc.voteCandidate(ROOM, a.id, '1');
+    loc.voteCandidate(ROOM, a.id, '3');
+    loc.voteCandidate(ROOM, b.id, '2');
+    handlers(store);
+    ['1', '2', '3'].forEach((u) =>
+      store.updateParticipantReadyState(ROOM, u, true),
+    );
+    expect(store.getFinalState(ROOM)!.location?.placeName).toBe('A');
+    store.leaveRoom(ROOM, '3', false);
+    expect(store.getFinalState(ROOM)!.location).toBeUndefined();
+    await sleep(3300);
+    expect(store.getStage(ROOM)).toBe('location-vote');
+    expect(store.getFinalState(ROOM)!.location).toBeUndefined();
+  });
+});
