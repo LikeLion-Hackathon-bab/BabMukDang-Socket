@@ -9,9 +9,8 @@
  *  (g3) 카운트다운(3초) 중 한 명이 준비를 풀면 단계가 넘어가지 않는다.
  *  (g4) 초대: 날짜 → 시간 → 장소 → … → 식당 → KST 오프셋 시각으로 Spring 저장 → finish
  *  (g5) 초대: 공통 날짜 없음 → 날짜 단계 유지·안내, 고친 뒤 진행
- *  (g6) 재리뷰 후보 결함: 떨어진 두 시간대를 고른 사람이 있으면 그 사람이 안 되는 시간이 확정된다
- *       (it.failing: 고쳐지면 이 시험이 실패로 바뀌어 알려 준다)
- *  (g7) 재리뷰 후보 결함: 카카오 검색이 실패하면 식당 단계 초기 상태가 오지 않아 화면이 멈춘다 (it.failing)
+ *  (g6) D1 회귀: 떨어진 두 시간대를 고른 사람이 안 되는 시간은 확정되지 않는다(공통 없음 → 날짜부터 다시)
+ *  (g7) D2 회귀: 카카오 검색이 실패해도 식당 단계 초기 상태(빈 목록)와 안내가 온다
  */
 import type { INestApplication } from '@nestjs/common';
 import * as http from 'node:http';
@@ -633,78 +632,82 @@ describe('게이트웨이 E2E (socket.io-client 3명)', () => {
     expect(fin.finalState.date).toBe('2026-12-03');
   });
 
-  it.failing(
-    '(g6) 결함 재현: 12–13·17–18 을 고른 사람과 15–16 을 고른 사람의 공통 시간은 없어야 한다',
-    async () => {
-      const invitationId = '3';
-      await fetch(
-        `http://127.0.0.1:${port}/api/invitation/${invitationId}/leave`,
-        {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            'X-Room-Key': QA_ENV.ROOM_RESULT_KEY,
-          },
-          body: JSON.stringify({ userId: users[0], dissolve: true }),
+  it('(g6) D1 회귀: 12–13·17–18 을 고른 사람과 15–16 을 고른 사람의 공통 시간은 없어야 한다', async () => {
+    const invitationId = '3';
+    await fetch(
+      `http://127.0.0.1:${port}/api/invitation/${invitationId}/leave`,
+      {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'X-Room-Key': QA_ENV.ROOM_RESULT_KEY,
         },
-      );
-      expect(await seedInvitation(port, invitationId, users)).toBe(201);
-      await join(invitationId, 'invitation');
-      const [a, b, c] = clients;
-      await allReadyAndAdvance(clients, 'date');
-      emitTogether(clients, 'pick-dates', () => ({ dates: ['2026-12-03'] }));
-      await sleep(200);
-      await allReadyAndAdvance(clients, 'time');
-      a.socket.emit('pick-times', { times: ['12:00–13:00', '17:00–18:00'] });
-      b.socket.emit('pick-times', { times: ['15:00–16:00'] });
-      c.socket.emit('pick-times', { times: ['09:00–21:00'] });
-      await sleep(200);
-      // 기대: a 는 15–16 에 안 되므로 공통 시간 없음 → 날짜 단계로(F60)
-      // 실제: time.service.ts calculateFinalTime 이 사람마다 [최소 시작, 최대 끝] 한 구간으로 뭉쳐 15:00–16:00 확정
-      const since = Date.now();
-      emitTogether(clients, 'ready-state', () => ({ isReady: true }));
-      const next = await a.waitFor<StageChanged>(
-        'stage-changed',
-        () => true,
-        9000,
-        since,
-      );
-      expect({ stage: next.stage, reason: next.reason }).toEqual({
-        stage: 'date',
-        reason: 'no-common-time',
-      });
-    },
-  );
+        body: JSON.stringify({ userId: users[0], dissolve: true }),
+      },
+    );
+    expect(await seedInvitation(port, invitationId, users)).toBe(201);
+    await join(invitationId, 'invitation');
+    const [a, b, c] = clients;
+    await allReadyAndAdvance(clients, 'date');
+    emitTogether(clients, 'pick-dates', () => ({ dates: ['2026-12-03'] }));
+    await sleep(200);
+    await allReadyAndAdvance(clients, 'time');
+    a.socket.emit('pick-times', { times: ['12:00–13:00', '17:00–18:00'] });
+    b.socket.emit('pick-times', { times: ['15:00–16:00'] });
+    c.socket.emit('pick-times', { times: ['09:00–21:00'] });
+    await sleep(200);
+    // 기대: a 는 15–16 에 안 되므로 공통 시간 없음 → 날짜 단계로(F60)
+    const since = Date.now();
+    emitTogether(clients, 'ready-state', () => ({ isReady: true }));
+    const next = await a.waitFor<StageChanged>(
+      'stage-changed',
+      () => true,
+      9000,
+      since,
+    );
+    expect({ stage: next.stage, reason: next.reason }).toEqual({
+      stage: 'date',
+      reason: 'no-common-time',
+    });
+  });
 
-  it.failing(
-    '(g7) 결함 재현: 식당 검색이 실패해도 식당 단계 초기 상태(빈 목록이라도)가 와야 한다',
-    async () => {
-      const roomId = newRoomId();
-      expect(await seedAnnouncement(port, roomId, users)).toBe(201);
-      await join(roomId);
-      await allReadyAndAdvance(clients, 'location');
-      const cands = await addPlacesAndGoVote(clients);
-      emitTogether(clients, 'vote-location', () => ({
-        candidateId: cands[0].id,
-      }));
-      await clients[0].waitFor<{ voteState: Record<string, string[]> }>(
-        'location-vote-updated',
-        (p) => (p.voteState[cands[0].id] ?? []).length === 3,
-      );
-      await allReadyAndAdvance(clients, 'exclude-menu');
-      let since = Date.now();
-      await allReadyAndAdvance(clients, 'menu');
-      const labels = (
-        await waitInitial<{ availableMenus: Menu[] }>(clients[0], 'menu', since)
-      ).initialState!.availableMenus.map((m) => m.label);
-      emitTogether(clients, 'pick-menu', () => ({ menuId: labels[0] }));
-      await sleep(200);
-      upstreams.kakaoFail = true;
-      since = Date.now();
-      await allReadyAndAdvance(clients, 'restaurant');
-      // 기대: 빈 목록이라도 초기 상태(또는 오류 안내)가 와서 화면이 멈추지 않는다
-      // 실제: restaurant.service.ts request-initial-state 의 catch 가 로그만 남기고 아무것도 보내지 않는다
-      await waitInitial(clients[0], 'restaurant', since);
-    },
-  );
+  it('(g7) D2 회귀: 식당 검색이 실패해도 식당 단계 초기 상태(빈 목록이라도)가 와야 한다', async () => {
+    const roomId = newRoomId();
+    expect(await seedAnnouncement(port, roomId, users)).toBe(201);
+    await join(roomId);
+    await allReadyAndAdvance(clients, 'location');
+    const cands = await addPlacesAndGoVote(clients);
+    emitTogether(clients, 'vote-location', () => ({
+      candidateId: cands[0].id,
+    }));
+    await clients[0].waitFor<{ voteState: Record<string, string[]> }>(
+      'location-vote-updated',
+      (p) => (p.voteState[cands[0].id] ?? []).length === 3,
+    );
+    await allReadyAndAdvance(clients, 'exclude-menu');
+    let since = Date.now();
+    await allReadyAndAdvance(clients, 'menu');
+    const labels = (
+      await waitInitial<{ availableMenus: Menu[] }>(clients[0], 'menu', since)
+    ).initialState!.availableMenus.map((m) => m.label);
+    emitTogether(clients, 'pick-menu', () => ({ menuId: labels[0] }));
+    await sleep(200);
+    upstreams.kakaoFail = true;
+    since = Date.now();
+    await allReadyAndAdvance(clients, 'restaurant');
+    // 기대: 빈 목록이라도 초기 상태(또는 오류 안내)가 와서 화면이 멈추지 않는다
+    const init = await waitInitial<{ initialRestaurants: unknown[] }>(
+      clients[0],
+      'restaurant',
+      since,
+    );
+    expect(init.initialState!.initialRestaurants).toEqual([]);
+    const notice = await clients[0].waitFor<{ reason: string }>(
+      'action-rejected',
+      (p) => p.reason === 'search-failed',
+      5000,
+      since,
+    );
+    expect(notice.reason).toBe('search-failed');
+  });
 });
