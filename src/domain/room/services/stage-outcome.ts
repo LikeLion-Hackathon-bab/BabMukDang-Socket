@@ -5,7 +5,11 @@ import type { RoomStore } from '../types/room.type';
  * 정해지지 않았으면 다음 단계로 가지 않고 retryStage 로 돌아가 다시 고르게 한다.
  * 기존 stage-changed 이벤트에 reason·message 필드를 더해 알린다(하위 호환).
  */
-export type StageRetryReason = 'tie' | 'no-common-date' | 'no-common-time';
+export type StageRetryReason =
+  | 'tie'
+  | 'no-votes'
+  | 'no-common-date'
+  | 'no-common-time';
 
 export interface StageRetry {
   reason: StageRetryReason;
@@ -15,6 +19,7 @@ export interface StageRetry {
 
 export const STAGE_RETRY_MESSAGES: Record<StageRetryReason, string> = {
   tie: '동점이네요. 채팅을 통해 의견 조율을 해보세요! 대화 후에 다시 한 번 투표해주세요',
+  'no-votes': '아직 아무도 고르지 않았어요. 하나 이상 골라 주세요',
   'no-common-date': '모두가 가능한 날짜가 없어요. 날짜를 다시 정할게요',
   'no-common-time': '모두가 가능한 시간대가 없어요. 날짜를 다시 정할게요',
 };
@@ -29,6 +34,54 @@ function retry(reason: StageRetryReason, retryStage: string): StageRetry {
   return { reason, retryStage, message: STAGE_RETRY_MESSAGES[reason] };
 }
 
+/** 투표로 정하는 단계와 그 확정값 이름 */
+const VOTE_STAGE_FINAL_KEY = {
+  'location-vote': 'location',
+  menu: 'menu',
+  restaurant: 'restaurant',
+} as const;
+
+/**
+ * 정해지지 않은 투표 단계의 확정값을 비운다.
+ * 동점일 때 첫 후보가 확정값으로 남아 잠금 거부·재접속 응답으로 새던 문제(재리뷰 V1-1)
+ */
+export function clearUndecidedFinal(
+  room: RoomStore | undefined,
+  stage: string,
+): void {
+  if (!room) return;
+  const key = VOTE_STAGE_FINAL_KEY[stage as keyof typeof VOTE_STAGE_FINAL_KEY];
+  if (key) room.final[key] = undefined;
+}
+
+function voteCounts(room: RoomStore, stage: string): number[] | undefined {
+  switch (stage) {
+    case 'location-vote': {
+      const votes = room.location?.votes;
+      return votes ? Array.from(votes.values()).map((s) => s.size) : undefined;
+    }
+    case 'menu': {
+      const m = room.menu;
+      return m
+        ? m.availableMenus.map(
+            (menu) => m.menuPerUserSelections.get(menu.label)?.size ?? 0,
+          )
+        : undefined;
+    }
+    case 'restaurant': {
+      const r = room.restaurant;
+      if (!r) return undefined;
+      const tally = new Map<string, number>();
+      r.restaurantUserList.forEach((id) =>
+        tally.set(id, (tally.get(id) ?? 0) + 1),
+      );
+      return Array.from(tally.values());
+    }
+    default:
+      return undefined;
+  }
+}
+
 export function checkStageOutcome(
   room: RoomStore | undefined,
   stage: string,
@@ -39,30 +92,15 @@ export function checkStageOutcome(
       return room.final.date ? undefined : retry('no-common-date', 'date');
     case 'time':
       return room.final.time ? undefined : retry('no-common-time', 'date');
-    case 'location-vote': {
-      const votes = room.location?.votes;
-      if (!votes) return undefined;
-      const counts = Array.from(votes.values()).map((s) => s.size);
-      return isTie(counts) ? retry('tie', stage) : undefined;
-    }
-    case 'menu': {
-      const m = room.menu;
-      if (!m) return undefined;
-      const counts = m.availableMenus.map(
-        (menu) => m.menuPerUserSelections.get(menu.label)?.size ?? 0,
-      );
-      return isTie(counts) ? retry('tie', stage) : undefined;
-    }
+    case 'location-vote':
+    case 'menu':
     case 'restaurant': {
-      const r = room.restaurant;
-      if (!r) return undefined;
-      const tally = new Map<string, number>();
-      r.restaurantUserList.forEach((id) =>
-        tally.set(id, (tally.get(id) ?? 0) + 1),
-      );
-      return isTie(Array.from(tally.values()))
-        ? retry('tie', stage)
-        : undefined;
+      // 동점은 표로 본다. 확정값이 이미 비워졌어도 이유는 tie 로 남는다
+      const counts = voteCounts(room, stage);
+      if (counts && isTie(counts)) return retry('tie', stage);
+      // 아무도 고르지 않았거나 후보가 아직 안 왔으면 확정값이 없다. 다음 단계로 가지 않는다(재리뷰 V1-4)
+      const key = VOTE_STAGE_FINAL_KEY[stage];
+      return room.final[key] ? undefined : retry('no-votes', stage);
     }
     default:
       return undefined;

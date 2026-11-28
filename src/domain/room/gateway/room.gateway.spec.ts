@@ -22,7 +22,7 @@ describe('announcement restaurant confirmation', () => {
     const save = jest.fn();
     const emit = jest.fn();
     const handlers = new RoomHandlers(
-      { log: jest.fn(), error: jest.fn() } as never,
+      { log: jest.fn(), warn: jest.fn(), error: jest.fn() } as never,
       room as never,
       { saveConfirmedRestaurant: save } as never,
     );
@@ -55,6 +55,11 @@ describe('announcement restaurant confirmation', () => {
     await finish();
     expect(room.setStage).not.toHaveBeenCalled();
     expect(room.deleteRoom).not.toHaveBeenCalled();
-    expect(emit).toHaveBeenCalledWith('meeting-save-failed');
+    // 이유와 재시도 가능 여부를 함께 보낸다(리뷰 S7)
+    expect(emit).toHaveBeenCalledWith('meeting-save-failed', {
+      reason: 'server',
+      message: expect.any(String) as string,
+      retryable: true,
+    });
   });
 });

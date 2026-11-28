@@ -10,6 +10,10 @@ import { buildMenuBallot, MENU_RECOMMEND_TOP_K } from './menu-candidates';
 @Injectable()
 export class MenuService extends BaseService<MenuStore> {
   private readonly logger = new Logger(MenuService.name);
+  /** 방별 진행 중인 초기화 */
+  private readonly inflight = new Map<string, Promise<MenuStore>>();
+  /** AI 추천 시간 제한. 넘으면 기본 메뉴로 메뉴판을 만든다(재리뷰 V1-4) */
+  recommendTimeoutMs = 5000;
 
   constructor(readonly roomStore: RoomStoreService) {
     super(roomStore);
@@ -37,12 +41,23 @@ export class MenuService extends BaseService<MenuStore> {
     );
     emitter.on(
       'request-initial-state',
-      async ({ roomId, stage }: { roomId: string; stage: InvitationStage }) => {
-        const state = await this.getStepState(roomId);
+      async ({
+        roomId,
+        stage,
+        target,
+      }: {
+        roomId: string;
+        stage: InvitationStage;
+        target?: string;
+      }) => {
         if (stage !== 'menu') return;
+        const state = await this.getStepState(roomId);
+        // 추천을 기다리는 동안 단계가 바뀌었으면 메뉴판을 보내지 않는다(재리뷰 V1-4)
+        if (this.roomStore.getRoom(roomId)?.stage !== 'menu') return;
         this.logger.log(`Initialized menu state for room ${roomId}`);
         emitter.emit('initial-state-response', {
           roomId,
+          target,
           stage: 'menu',
           initialState: {
             availableMenus: state?.availableMenus || [],
@@ -58,10 +73,7 @@ export class MenuService extends BaseService<MenuStore> {
   async getStepState(roomId: string): Promise<MenuStore | undefined> {
     const room = this.roomStore.getRoom(roomId);
     if (!room || room.stage !== 'menu') return undefined;
-    if (!room.menu) {
-      room.menu = await this.initializeStep(roomId);
-    }
-
+    if (!room.menu) await this.initializeStep(roomId);
     return room.menu;
   }
 
@@ -87,10 +99,9 @@ export class MenuService extends BaseService<MenuStore> {
       this.throwError('Room is not in Step 4', roomId);
     }
 
-    // Step 4 상태가 없으면 초기화
-    if (!room.menu) {
-      room.menu = await this.createInitialState(roomId);
-    }
+    // Step 4 상태가 없으면 초기화(진행 중인 초기화가 있으면 그 결과를 같이 쓴다)
+    if (!room.menu) await this.initializeStep(roomId);
+    if (!room.menu) this.throwError('Menu state not initialized', roomId);
 
     // 상태 업데이트
     updateFn(room.menu);
@@ -133,11 +144,27 @@ export class MenuService extends BaseService<MenuStore> {
       this.throwError('Room not found', roomId);
     }
 
-    const initialState = await this.createInitialState(roomId);
-    room.menu = initialState;
-
-    this.logger.log(`Initialized menu state for room ${roomId}`);
-    return initialState;
+    // 같은 방의 초기화(AI 추천 호출)가 진행 중이면 그 Promise 를 같이 기다린다.
+    // 재접속이 두 번째 초기화를 시작해 메뉴판을 덮고 선택을 비우던 문제(후속 리뷰 FU-1)
+    let pending = this.inflight.get(roomId);
+    if (!pending) {
+      pending = this.createInitialState(roomId)
+        .then((initialState) => {
+          // 기다리는 동안 방이 바뀌었거나(해산·재시드) 이미 채워졌으면 덮지 않는다
+          if (
+            this.roomStore.getRoom(roomId) === room &&
+            room.stage === 'menu' &&
+            !room.menu
+          ) {
+            room.menu = initialState;
+            this.logger.log(`Initialized menu state for room ${roomId}`);
+          }
+          return room.menu ?? initialState;
+        })
+        .finally(() => this.inflight.delete(roomId));
+      this.inflight.set(roomId, pending);
+    }
+    return pending;
   }
 
   /**
@@ -417,7 +444,6 @@ export class MenuService extends BaseService<MenuStore> {
     const participants = this.roomStore.getParticipants(roomId);
     if (participants.size === 0) return [];
     const excludeMenus = this.roomStore.getFinalState(roomId)?.excludeMenu;
-    console.log('excludeMenus', excludeMenus);
     try {
       const response = (await fetch(
         `${process.env.FOOD_RECOMMEND_SERVER}/v1/recommend`,
@@ -431,6 +457,7 @@ export class MenuService extends BaseService<MenuStore> {
           headers: {
             'Content-Type': 'application/json',
           },
+          signal: AbortSignal.timeout(this.recommendTimeoutMs),
         },
       ).then((res) => res.json())) as MenuRecommendationResponseDto;
       return response.recommendations ?? [];

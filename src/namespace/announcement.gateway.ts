@@ -8,7 +8,7 @@ import {
 import { Inject } from '@nestjs/common';
 import { Socket, Server } from 'socket.io';
 import { JwtService } from '@nestjs/jwt';
-import { verifyToken, getWsCtx } from './utils';
+import { admitToRoom, verifyToken, getWsCtx } from './utils';
 import { WsLogger } from 'src/domain/common/logger/ws-logger.service';
 import { RoomStoreService } from 'src/domain/room';
 import { ANNOUNCEMENT_ROOM_STORE } from './announcement.handlers';
@@ -115,19 +115,8 @@ export class AnnouncementGateway
         if (!rawRoomId) return next(new Error('No room found for this user'));
         const roomId = `announcement:${rawRoomId}`;
 
-        // 4) 방 참여 검증, 방에 있는 인원인지
-        const ok = this.roomService.canJoin(roomId, data.userId);
-        if (!ok) return next(new Error('Forbidden: not a room member'));
-
-        data.roomId = roomId;
-
-        // 기존 연결 정리
-        // this.roomService.removeParticipant(socket.data.roomId, socket.data.userId);
-
-        // 5) 최초 1회만 join 처리
-        void socket.join(roomId);
-
-        next();
+        // 4) 방 참여 검증(복원 대기 중이면 스냅샷 확인, 끝난 방이면 room-finished) 후 join
+        void admitToRoom(this.roomService, socket, roomId, data.userId, next);
       } catch (error) {
         const errorMessage =
           error instanceof Error ? error.message : 'Unknown error';
@@ -164,10 +153,11 @@ export class AnnouncementGateway
         });
         // 방 정보 알림 (rawRoomId)
         client.emit('room-assigned', { roomId: roomId.split(':')[1] });
-        client.emit(
-          'final-state-response',
-          this.roomService.getFinalState(roomId),
-        );
+        // 다른 경로와 같은 모양 {roomId, finalState} 로 보낸다(재리뷰 q3 §4)
+        client.emit('final-state-response', {
+          roomId,
+          finalState: this.roomService.getFinalState(roomId),
+        });
         // 재연결한 화면은 준비를 해제한다. 서버도 맞추고 남은 사람에게 준비 수를 알린다(S4)
         this.room.syncReadyOnReconnect(
           this.server,
@@ -176,7 +166,8 @@ export class AnnouncementGateway
           userInfo.userId,
         );
         // 초기 상태 호출
-        this.roomService.getStageState(roomId);
+        // 현재 단계 상태는 들어온 사람에게만 보낸다(남은 사람 화면은 이미 최신이다)
+        this.roomService.getStageState(roomId, client.id);
 
         // 방 참여 이벤트 발생
         client
@@ -257,7 +248,8 @@ export class AnnouncementGateway
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
-    if (this.room.rejectIfLocked(client, roomId)) return;
+    if (this.room.rejectIfLocked(client, roomId, 'add-location-candidate'))
+      return;
     return this.location.handleAddLocationCandidate(
       client,
       payload,
@@ -272,7 +264,7 @@ export class AnnouncementGateway
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
-    if (this.room.rejectIfLocked(client, roomId)) return;
+    if (this.room.rejectIfLocked(client, roomId, 'remove-location')) return;
     return this.location.handleRemoveLocationCandidate(
       client,
       payload,
@@ -290,7 +282,7 @@ export class AnnouncementGateway
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
-    if (this.room.rejectIfLocked(client, roomId)) return;
+    if (this.room.rejectIfLocked(client, roomId, 'vote-location')) return;
     return this.location.handleVoteLocation(client, payload, roomId, userInfo);
   }
 
@@ -302,7 +294,7 @@ export class AnnouncementGateway
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
-    if (this.room.rejectIfLocked(client, roomId)) return;
+    if (this.room.rejectIfLocked(client, roomId, 'exclude-menu')) return;
     return this.excludeMenu.handleExcludeMenu(
       client,
       payload,
@@ -319,7 +311,7 @@ export class AnnouncementGateway
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
-    if (this.room.rejectIfLocked(client, roomId)) return;
+    if (this.room.rejectIfLocked(client, roomId, 'pick-menu')) return;
     return this.menu.handlePickMenu(client, payload, roomId, userInfo);
   }
 
@@ -331,7 +323,7 @@ export class AnnouncementGateway
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
-    if (this.room.rejectIfLocked(client, roomId)) return;
+    if (this.room.rejectIfLocked(client, roomId, 'pick-restaurant')) return;
     return this.restaurant.handlePickRestaurant(
       client,
       payload,
