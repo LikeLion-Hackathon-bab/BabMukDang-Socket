@@ -12,6 +12,11 @@ async function bootstrap() {
     new Logger('Bootstrap').error(
       'ROOM_RESULT_KEY 가 비어 있습니다. Spring 과 같은 값을 함께 배포해야 대기실이 만들어집니다.',
     );
+  // 비어 있으면 모든 방의 완료 저장이 'not configured' 로 실패해 finish 로 가지 못한다(재리뷰 R2-13)
+  if (!process.env.SPRING_API_SERVER?.trim())
+    new Logger('Bootstrap').error(
+      'SPRING_API_SERVER 가 비어 있습니다. 결과 저장이 모두 실패합니다. 예: http://application:8080/api/v1',
+    );
   const configService = app.get(ConfigService);
 
   app.useGlobalFilters(new AllExceptionsFilter());
