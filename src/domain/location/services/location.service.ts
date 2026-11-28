@@ -39,11 +39,20 @@ export class LocationService extends BaseService<LocationStore> {
     );
     emitter.on(
       'request-initial-state',
-      ({ roomId, stage }: { roomId: string; stage: InvitationStage }) => {
+      ({
+        roomId,
+        stage,
+        target,
+      }: {
+        roomId: string;
+        stage: InvitationStage;
+        target?: string;
+      }) => {
         if (stage !== 'location') return;
         this.logger.log(`Initialized location state for room ${roomId}`);
         emitter.emit('initial-state-response', {
           roomId,
+          target,
           stage: 'location',
           initialState: this.serializeLocationStore(
             this.getStepState(roomId) ?? this.createInitialState(),
@@ -53,11 +62,20 @@ export class LocationService extends BaseService<LocationStore> {
     );
     emitter.on(
       'request-initial-state',
-      ({ roomId, stage }: { roomId: string; stage: InvitationStage }) => {
+      ({
+        roomId,
+        stage,
+        target,
+      }: {
+        roomId: string;
+        stage: InvitationStage;
+        target?: string;
+      }) => {
         if (stage !== 'location-vote') return;
         this.logger.log(`Initialized location vote state for room ${roomId}`);
         emitter.emit('initial-state-response', {
           roomId,
+          target,
           stage: 'location-vote',
           initialState: this.serializeLocationStore(
             this.getStepState(roomId) ?? this.createInitialState(),
