@@ -52,10 +52,20 @@ describe('메뉴 투표 후보 거르기', () => {
     ];
     const out = buildMenuBallot(rec, [FALLBACK_MENUS[0]]);
     expect(out).toHaveLength(MENU_BALLOT_SIZE);
-    expect(out[0]).toEqual({ code: '05011001', label: '비빔밥' });
-    expect(out).not.toContainEqual(FALLBACK_MENUS[0]);
+    expect(out[0]).toEqual({
+      code: '05011001',
+      label: '비빔밥',
+      recommended: true,
+    });
+    expect(out.map((m) => m.code)).not.toContain(FALLBACK_MENUS[0].code);
+    // 추천에서 온 것은 1개, 나머지는 기본 메뉴
+    expect(out.map((m) => m.recommended)).toEqual([
+      true,
+      ...Array(MENU_BALLOT_SIZE - 1).fill(false),
+    ]);
     expect(new Set(out.map((m) => m.code)).size).toBe(out.length);
     expect(buildMenuBallot(undefined)).toHaveLength(MENU_BALLOT_SIZE);
+    expect(buildMenuBallot(undefined).every((m) => !m.recommended)).toBe(true);
   });
 
   it('메뉴 단계 초기 상태가 추천 서버 응답을 걸러서 투표에 올린다', async () => {
