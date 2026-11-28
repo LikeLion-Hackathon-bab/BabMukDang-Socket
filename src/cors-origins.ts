@@ -5,10 +5,15 @@
 export const DEFAULT_CLIENT_ORIGIN = 'https://bab-muk-dang-client.vercel.app';
 export const LOCAL_CLIENT_ORIGIN = 'http://localhost:3001';
 
+/** 비교용 정규화: 앞뒤 공백·끝 슬래시를 없애고 소문자로(재리뷰 R2-3). 브라우저 Origin 은 이 모양이다 */
+export function normalizeOrigin(origin: string): string {
+  return origin.trim().replace(/\/+$/, '').toLowerCase();
+}
+
 export function clientOrigins(env: NodeJS.ProcessEnv = process.env): string[] {
   const configured = (env.CLIENT_ORIGIN ?? '')
     .split(',')
-    .map((s) => s.trim())
+    .map(normalizeOrigin)
     .filter(Boolean);
   const list = configured.length > 0 ? configured : [DEFAULT_CLIENT_ORIGIN];
   return Array.from(new Set([...list, LOCAL_CLIENT_ORIGIN]));
@@ -21,5 +26,5 @@ export function socketCorsOrigin(
 ): void {
   // Origin 헤더가 없는 요청(서버 간·네이티브 클라이언트)은 CORS 대상이 아니다. 인증은 JWT 미들웨어가 한다
   if (!origin) return callback(null, true);
-  callback(null, clientOrigins().includes(origin));
+  callback(null, clientOrigins().includes(normalizeOrigin(origin)));
 }
