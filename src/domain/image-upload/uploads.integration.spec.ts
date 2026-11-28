@@ -1,6 +1,7 @@
 /** 보안 리뷰 S3: 업로드 서명 URL 은 로그인 사용자만, 자기 id 경로로, 이미지·크기 제한 안에서 */
 import type { INestApplication } from '@nestjs/common';
-import { bootApp, token } from 'src/domain/room/integration/harness';
+import { JwtService } from '@nestjs/jwt';
+import { bootApp, QA_ENV, token } from 'src/domain/room/integration/harness';
 import { MAX_UPLOAD_BYTES } from './dto/presign.dto';
 
 jest.setTimeout(30_000);
@@ -38,6 +39,19 @@ describe('업로드 서명 발급', () => {
     expect((await presign('presign-profile', body, 'Bearer nope')).status).toBe(
       401,
     );
+    // 리프레시 토큰·만료 없는 토큰도 401 (재리뷰 R2-4)
+    const jwt = new JwtService({ secret: QA_ENV.JWT_SECRET });
+    const refresh = jwt.sign(
+      { sub: '42', typ: 'refresh' },
+      { expiresIn: '1h' },
+    );
+    const noExp = jwt.sign({ sub: '42' });
+    expect(
+      (await presign('presign-article', body, `Bearer ${refresh}`)).status,
+    ).toBe(401);
+    expect(
+      (await presign('presign-article', body, `Bearer ${noExp}`)).status,
+    ).toBe(401);
   });
 
   it('사용자 id 는 토큰 sub 에서 꺼내고 본문 userId 는 무시한다. 형식·크기가 서명에 들어간다', async () => {
