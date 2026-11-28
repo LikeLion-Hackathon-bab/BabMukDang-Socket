@@ -281,16 +281,46 @@ export class LocationService extends BaseService<LocationStore> {
     return true;
   }
 
+  // Set 은 JSON 에서 {} 가 되므로 후보 id 별 userId 배열로 보낸다 (contracts/socket-followups.md)
   private serializeLocationStore(store: LocationStore): {
-    candidates: LocationCandidateDto[];
-    votes: Set<Id>[];
+    candidates: (LocationCandidateDto & { selectedUsers: Id[] })[];
+    votes: Record<Id, Id[]>;
+    voteState: Record<Id, Id[]>;
     maxCandidates: number;
   } {
+    const votes = this.votesRecord(store);
     return {
-      candidates: Array.from(store.candidates.values()),
-      votes: Array.from(store.votes.values()),
+      candidates: this.withVoters(store),
+      votes,
+      // location-vote-updated 와 같은 이름·모양 (Client #66 이 읽음)
+      voteState: votes,
       maxCandidates: store.maxCandidates,
     };
+  }
+
+  private votesRecord(store: LocationStore | undefined): Record<Id, Id[]> {
+    return Object.fromEntries(
+      Array.from(store?.votes.entries() ?? []).map(([id, users]) => [
+        id,
+        Array.from(users),
+      ]),
+    );
+  }
+
+  private withVoters(
+    store: LocationStore | undefined,
+  ): (LocationCandidateDto & { selectedUsers: Id[] })[] {
+    return Array.from(store?.candidates.values() ?? []).map((c) => ({
+      ...c,
+      selectedUsers: Array.from(store?.votes.get(c.id) ?? []),
+    }));
+  }
+
+  /** 투표 화면용: 후보마다 고른 사람 목록을 붙인다 */
+  getCandidatesWithVoters(
+    roomId: string,
+  ): (LocationCandidateDto & { selectedUsers: Id[] })[] {
+    return this.withVoters(this.getStepState(roomId));
   }
 
   /**
@@ -525,12 +555,6 @@ export class LocationService extends BaseService<LocationStore> {
   }
 
   getSerializedVoteStates(roomId: string): Record<Id, Id[]> {
-    const state = this.getStepState(roomId);
-    return Object.fromEntries(
-      Array.from(state?.votes.entries() ?? []).map(([candidateId, votes]) => [
-        candidateId,
-        Array.from(votes),
-      ]),
-    );
+    return this.votesRecord(this.getStepState(roomId));
   }
 }
