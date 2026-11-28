@@ -155,7 +155,7 @@ export class TimeService extends BaseService<TimeStore> {
 
     // 유저별 문자열 배열을 [startMin, endMin][]로 파싱
     const parseRange = (r: string): [number, number] | null => {
-      const [s, e] = r.split('–');
+      const [s, e] = r.split(/\s*[–-]\s*/);
       if (!s || !e) return null;
       const [sh, sm] = s.split(':').map((v) => parseInt(v, 10));
       const [eh, em] = e.split(':').map((v) => parseInt(v, 10));
@@ -176,19 +176,45 @@ export class TimeService extends BaseService<TimeStore> {
         .sort((a, b) => a[0] - b[0]),
     );
 
-    // 교집합 구하기: 모든 유저의 구간과 겹치는 가장 이른 시작 시각이 포함된 구간
-    // 간단화: 모든 구간의 시작 최대값과 종료 최소값을 비교
-    let startMax = 0;
-    let endMin = 24 * 60; // 하루 기준
+    // 사람마다 고른 구간들을 합집합으로 정리한 뒤, 사람끼리 실제 교집합을 구한다.
+    // 전에는 사람마다 [가장 이른 시작, 가장 늦은 끝] 한 구간으로 뭉쳐, 떨어진 두 시간대를 고른 사람이
+    // 안 되는 시간이 확정됐다(socket-tests D1). 교집합이 없으면 undefined → no-common-time 으로 날짜부터 다시.
+    const union = (ranges: [number, number][]): [number, number][] => {
+      const out: [number, number][] = [];
+      for (const [s, e] of ranges) {
+        if (e <= s) continue;
+        const last = out[out.length - 1];
+        if (last && s <= last[1]) last[1] = Math.max(last[1], e);
+        else out.push([s, e]);
+      }
+      return out;
+    };
+    const intersect = (
+      x: [number, number][],
+      y: [number, number][],
+    ): [number, number][] => {
+      const out: [number, number][] = [];
+      let i = 0;
+      let j = 0;
+      while (i < x.length && j < y.length) {
+        const s = Math.max(x[i][0], y[j][0]);
+        const e = Math.min(x[i][1], y[j][1]);
+        if (s < e) out.push([s, e]);
+        if (x[i][1] < y[j][1]) i++;
+        else j++;
+      }
+      return out;
+    };
+    let common: [number, number][] | undefined;
     for (const ranges of parsedByUser) {
-      if (ranges.length === 0) return undefined;
-      const localStartMin = Math.min(...ranges.map((r) => r[0]));
-      const localEndMax = Math.max(...ranges.map((r) => r[1]));
-      // 시작은 전원 가능한 시간대의 최대 시작, 종료는 전원 가능한 시간대의 최소 종료를 유지
-      startMax = Math.max(startMax, localStartMin);
-      endMin = Math.min(endMin, localEndMax);
+      const mine = union(ranges);
+      if (mine.length === 0) return undefined;
+      common = common ? intersect(common, mine) : mine;
+      if (common.length === 0) return undefined;
     }
-    if (startMax >= endMin) return undefined;
+    if (!common || common.length === 0) return undefined;
+    // 가장 이른 공통 구간
+    const [startMax, endMin] = common[0];
 
     const hh = String(Math.floor(startMax / 60)).padStart(2, '0');
     const mm = String(startMax % 60).padStart(2, '0');
