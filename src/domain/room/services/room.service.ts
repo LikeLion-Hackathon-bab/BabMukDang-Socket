@@ -30,6 +30,10 @@ import {
   deserializeRoom,
   serializeRoom,
 } from '../persistence/room-snapshot.codec';
+/** 초대 시드의 참가자 이름. Spring 은 userName 으로 보낸다(예전 형식 username 도 받는다) */
+const nameOf = (p: { username?: string; userName?: string }): string =>
+  p.userName ?? p.username ?? '';
+
 @Injectable()
 export class RoomStoreService
   implements OnApplicationBootstrap, OnModuleDestroy
@@ -859,16 +863,20 @@ export class RoomStoreService
     if (this.rooms.has(roomId)) {
       if (authoritative || dto.authoritative === true)
         this.dropMissingParticipants(roomId, dto.participants);
-      return this.mergeParticipants(roomId, dto.participants, dto.recentMenu);
+      return this.mergeParticipants(
+        roomId,
+        dto.participants.map((p) => ({ ...p, username: nameOf(p) })),
+        dto.recentMenu,
+      );
     }
     const room = this.ensureRoom(roomId);
-    // 참가자 세팅 (invitation: username)
+    // 참가자 세팅. Spring 은 공고와 같은 모양(userName)으로 보낸다
     room.participants = new Map(
       dto.participants.map((p) => [
         p.userId,
         {
           userId: p.userId,
-          username: p.username,
+          username: nameOf(p),
           userProfileImageURL: p.userProfileImageURL ?? '',
           ready: false,
         },

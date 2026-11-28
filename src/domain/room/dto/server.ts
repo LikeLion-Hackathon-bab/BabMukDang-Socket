@@ -51,7 +51,10 @@ export class InvitationRequestDto {
   participants: [
     {
       userId: string;
-      username: string;
+      /** Spring 이 보내는 이름 필드(공고와 같음) */
+      userName?: string;
+      /** 예전 형식 */
+      username?: string;
       userProfileImageURL: string;
     },
   ];
