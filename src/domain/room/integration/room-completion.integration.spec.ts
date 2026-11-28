@@ -167,6 +167,46 @@ describe('공고 409 저장값 채택 (contracts/meeting-result.md)', () => {
     expect(ctx.count('final-state-response')).toBe(1);
   });
 
+  it('(R2-1) 저장 대기 중 해산·재시드되면 옛 409 채택값을 새 방에 방송하지 않는다', async () => {
+    ctx = await setup();
+    ctx.spring.stored.set('77', '초밥집'); // 다른 값이 이미 저장됨 → 409 data
+    ctx.store.getFinalState(ROOM)!.restaurant = {
+      name: '돈까스집',
+    } as never;
+    ctx.spring.delayMs = 800;
+    ctx.store
+      .getEventEmitter()
+      .emit('ready-state-completed', { roomId: ROOM, stage: 'restaurant' });
+    await sleep(200);
+    ctx.store.leaveRoom(ROOM, '13', true); // 해산
+    ctx.store.seedFromAnnouncement(ROOM, {
+      announcementId: '77',
+      location: '마포',
+      meetingAt: '2026-12-01T12:00',
+      participants: USERS.map((u) => ({
+        userId: u,
+        userName: u,
+        userProfileImageURL: '',
+      })) as never,
+      recentMenu: [] as never,
+    });
+    const since = Date.now();
+    await sleep(1200);
+    const after = ctx.emitted.filter(
+      (e) =>
+        e.at >= since &&
+        [
+          'final-state-response',
+          'stage-changed',
+          'meeting-save-failed',
+        ].includes(e.ev),
+    );
+    expect(after).toEqual([]);
+    expect(ctx.store.getStage(ROOM)).toBe('waiting');
+    expect(ctx.store.getFinalState(ROOM)!.restaurant).toBeUndefined();
+    expect(ctx.store.isTransitioning(ROOM)).toBe(false);
+  });
+
   it('(S6) 409 저장값과 같은 이름의 후보가 있으면 id·좌표·주소까지 그 후보로 채택한다', async () => {
     ctx = await setup();
     ctx.spring.stored.set('77', '초밥집');
