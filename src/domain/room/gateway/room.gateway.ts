@@ -394,11 +394,14 @@ export class RoomHandlers {
     const restaurant = final?.restaurant?.name;
     if (!final || !restaurant)
       throw new Error('A confirmed restaurant is required');
+    const room = this.roomService.getRoom(roomId);
     const sent = structuredClone(final.restaurant);
     const stored = await this.serverService.saveConfirmedRestaurant(
       roomId.slice('announcement:'.length),
       restaurant,
     );
+    // 기다리는 동안 해산·재시드됐으면 옛 값(409 채택값 포함)을 새 방에 방송하지 않는다(재리뷰 R2-1)
+    if (this.roomService.getRoom(roomId) !== room) return;
     // 보낸 값으로 고정한다. 기다리는 동안 바뀌었으면 Spring 에 저장된 값으로 되돌려 알린다(S1)
     const drifted = JSON.stringify(final.restaurant) !== JSON.stringify(sent);
     final.restaurant = sent;
@@ -430,6 +433,7 @@ export class RoomHandlers {
       throw new Error(
         `Invitation result is incomplete (meetingAt=${meetingAt}, location=${location}, restaurant=${restaurant})`,
       );
+    const room = this.roomService.getRoom(roomId);
     const sent = structuredClone({
       date: final.date,
       time: final.time,
@@ -441,6 +445,7 @@ export class RoomHandlers {
       location,
       restaurant,
     });
+    if (this.roomService.getRoom(roomId) !== room) return;
     // 보낸 값으로 고정한다(S1)
     let changed =
       JSON.stringify({
