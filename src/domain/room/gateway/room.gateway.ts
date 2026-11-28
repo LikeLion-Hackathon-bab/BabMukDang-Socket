@@ -25,7 +25,11 @@ import {
 } from '../services/meeting-time';
 import type { Restaurant } from 'src/domain/restaurant/types/restaurant.type';
 import type { LocationCandidate } from 'src/domain/location/types/location.type';
-import { checkStageOutcome, type StageRetry } from '../services/stage-outcome';
+import {
+  checkStageOutcome,
+  clearUndecidedFinal,
+  type StageRetry,
+} from '../services/stage-outcome';
 
 /** Spring 결과 저장이 받는 이름(앞뒤 공백 제외 1–255자). 아니면 undefined */
 export function validName(v: unknown): string | undefined {
@@ -58,7 +62,11 @@ export class RoomHandlers {
         // 동점·공통 날짜/시간 없음이면 그 단계는 정해지지 않았다. 확정값을 보내지 않는다.
         // 화면은 stage-changed {reason, message} 만 받는다(검증 16 R-2, contracts/socket-followups.md §6)
         const room = this.roomService.getRoom(roomId);
-        if (room && checkStageOutcome(room, room.stage)) return;
+        if (room && checkStageOutcome(room, room.stage)) {
+          // 보내지 않은 값이 방에 남으면 잠금 거부·재접속 응답으로 샌다. 바로 비운다(재리뷰 V1-1)
+          clearUndecidedFinal(room, room.stage);
+          return;
+        }
         server.to(roomId).emit('final-state-response', {
           roomId,
           finalState,
@@ -402,10 +410,8 @@ export class RoomHandlers {
     if (!room) return;
     if (retry.retryStage === stage) {
       // 같은 단계 재투표: 동점 첫 후보로 계산된 확정값을 남기지 않는다(후속 리뷰 FU-16)
-      if (stage === 'location-vote') room.final.location = undefined;
-      else if (stage === 'menu') room.final.menu = undefined;
-      else if (stage === 'restaurant') room.final.restaurant = undefined;
-      else if (stage === 'date') room.final.date = '';
+      if (stage === 'date') room.final.date = '';
+      else clearUndecidedFinal(room, stage);
     } else {
       // 공통 시간 없음 → 날짜부터 다시. 날짜 선택은 남겨 고칠 수 있게, 시간 선택·확정값은 비운다
       room.time = undefined;

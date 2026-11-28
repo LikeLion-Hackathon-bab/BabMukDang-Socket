@@ -125,7 +125,7 @@ async function setupSave(status: number, delayMs = 0) {
       .emit('ready-state-completed', { roomId: ROOM, stage: 'restaurant' });
   const failed = () =>
     emitted.filter((e) => e.ev === 'meeting-save-failed').map((e) => e.payload);
-  return { spring, store, ROOM, complete, failed, dissolved };
+  return { spring, store, ROOM, complete, failed, dissolved, emitted };
 }
 
 describe('S7 meeting-save-failed 의 이유와 재시도 가능 여부', () => {
@@ -231,13 +231,28 @@ describe('S7 meeting-save-failed 의 이유와 재시도 가능 여부', () => {
     expect(ctx.spring.calls).toBe(0);
   });
 
-  it('확정 식당이 없으면 incomplete, retryable', async () => {
+  it('식당 이름이 비어 있으면 incomplete, retryable', async () => {
     ctx = await setupSave(204);
-    ctx.store.getFinalState(ctx.ROOM)!.restaurant = undefined;
+    ctx.store.getFinalState(ctx.ROOM)!.restaurant = { name: '   ' } as never;
     ctx.complete();
     await sleep(100);
     expect(ctx.failed()).toEqual([
       { reason: 'incomplete', message: expect.any(String), retryable: true },
+    ]);
+  });
+
+  it('V1-4: 확정 식당이 없으면 저장하지 않고 식당 단계에서 다시 고르게 한다', async () => {
+    ctx = await setupSave(204);
+    ctx.store.getFinalState(ctx.ROOM)!.restaurant = undefined;
+    ctx.complete();
+    await sleep(100);
+    expect(ctx.failed()).toEqual([]);
+    expect(ctx.spring.calls).toBe(0);
+    expect(ctx.store.getStage(ctx.ROOM)).toBe('restaurant');
+    expect(
+      ctx.emitted.filter((e) => e.ev === 'stage-changed').map((e) => e.payload),
+    ).toEqual([
+      expect.objectContaining({ stage: 'restaurant', reason: 'no-votes' }),
     ]);
   });
 });

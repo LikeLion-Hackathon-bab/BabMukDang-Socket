@@ -17,6 +17,7 @@ import {
   InvitationStage,
 } from 'src/domain/common/types/stage';
 import { ServerService } from './server.service';
+import { clearUndecidedFinal } from './stage-outcome';
 import {
   AnnouncementRequestDto,
   InvitationRequestDto,
@@ -566,6 +567,9 @@ export class RoomStoreService
     if (room.timeout) {
       clearTimeout(room.timeout);
       room.timeout = undefined;
+      // 카운트다운이 취소되면 모두 준비했을 때 계산한 확정값을 남기지 않는다.
+      // 다음에 모두 준비하면 다시 계산한다(재리뷰 V1-1)
+      clearUndecidedFinal(room, room.stage);
     }
     participant.ready = isReady;
     this.bump(room);
