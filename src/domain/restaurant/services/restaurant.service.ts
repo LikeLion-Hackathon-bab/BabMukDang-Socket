@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { BaseService } from 'src/domain/common/base.service';
 import { Restaurant, RestaurantStore } from '../types/restaurant.type';
 import { RoomStoreService } from 'src/domain/room/services/room.service';
+import type { RoomStore } from 'src/domain/room/types/room.type';
 import { AnnouncementStage } from 'src/domain/common/types/stage';
 import { InvitationStage } from 'src/domain/common/types/stage';
 
@@ -14,6 +15,8 @@ export class RestaurantService extends BaseService<RestaurantStore> {
   private readonly logger = new Logger(RestaurantService.name);
   /** 방별 진행 중인 초기화(Kakao 검색) */
   private readonly inflight = new Map<string, Promise<RestaurantStore>>();
+  /** 검색 실패를 방 전체에 알렸고 아직 성공하지 못한 방 */
+  private readonly searchFailed = new Set<string>();
   /** Kakao 검색 시간 제한. 응답이 없으면 실패로 끝내 D2 안내가 나가게 한다(M4) */
   searchTimeoutMs = 5000;
   constructor(readonly roomStore: RoomStoreService) {
@@ -53,9 +56,12 @@ export class RestaurantService extends BaseService<RestaurantStore> {
         if (stage !== 'restaurant') return;
         void this.getStepState(roomId)
           .then((initialState) => {
+            // 검색 실패를 방 전체에 알린 뒤 첫 성공은 방 전체로 보낸다.
+            // 다시 들어온 사람에게만 가면 나머지는 빈 화면에 남는다(재리뷰 V1-2)
+            const toAll = this.searchFailed.delete(roomId);
             eventEmitter.emit('initial-state-response', {
               roomId,
-              target,
+              target: toAll ? undefined : target,
               stage,
               initialState: {
                 ...initialState,
@@ -65,26 +71,10 @@ export class RestaurantService extends BaseService<RestaurantStore> {
             });
           })
           .catch((error: unknown) => {
-            this.logger.error('Failed to load restaurant choices', error);
-            // 같은 방의 다른 검색이 이미 성공했으면 빈 목록을 방송하지 않는다(리뷰 608d164 M3)
-            if (this.roomStore.getRoom(roomId)?.restaurant) return;
-            // 검색이 실패해도 화면이 멈추지 않게 빈 후보와 안내를 보낸다(socket-tests D2).
-            // room.restaurant 는 비워 둬서 재접속·다음 요청 때 검색을 다시 한다.
-            eventEmitter.emit('initial-state-response', {
-              roomId,
-              stage,
-              initialState: {
-                initialRestaurants: [],
-                restaurantUserList: [],
-                searchFailed: true,
-              },
-            });
-            eventEmitter.emit('room-notice', {
-              roomId,
-              reason: 'search-failed',
-              stage,
-              message: '식당을 불러오지 못했어요. 잠시 뒤 다시 들어와 주세요.',
-            });
+            // 실패 안내는 검색을 시작한 쪽이 한 번만 보낸다(initializeStep, 재리뷰 V1-3)
+            this.logger.warn(
+              `Failed to load restaurant choices: ${String(error)}`,
+            );
           });
       },
     );
@@ -139,10 +129,41 @@ export class RestaurantService extends BaseService<RestaurantStore> {
             room.restaurant = state;
           return room.restaurant ?? state;
         })
+        .catch((error: unknown) => {
+          this.notifySearchFailed(roomId, room);
+          throw error;
+        })
         .finally(() => this.inflight.delete(roomId));
       this.inflight.set(roomId, pending);
     }
     return pending;
+  }
+  /**
+   * 검색이 실패해도 화면이 멈추지 않게 빈 후보와 안내를 방 전체에 보낸다(socket-tests D2).
+   * room.restaurant 는 비워 둬서 재접속·다음 요청 때 검색을 다시 한다.
+   */
+  private notifySearchFailed(roomId: string, room: RoomStore) {
+    // 방이 바뀌었거나, 단계가 넘어갔거나, 다른 검색이 이미 성공했으면 알리지 않는다(M3)
+    if (this.roomStore.getRoom(roomId) !== room) return;
+    if (room.stage !== 'restaurant' || room.restaurant) return;
+    this.logger.error(`Restaurant search failed for room ${roomId}`);
+    this.searchFailed.add(roomId);
+    const eventEmitter = this.roomStore.getEventEmitter();
+    eventEmitter.emit('initial-state-response', {
+      roomId,
+      stage: 'restaurant',
+      initialState: {
+        initialRestaurants: [],
+        restaurantUserList: [],
+        searchFailed: true,
+      },
+    });
+    eventEmitter.emit('room-notice', {
+      roomId,
+      reason: 'search-failed',
+      stage: 'restaurant',
+      message: '식당을 불러오지 못했어요. 잠시 뒤 다시 들어와 주세요.',
+    });
   }
   async resetStep(roomId: string): Promise<void> {
     const room = this.roomStore.getRoom(roomId);
