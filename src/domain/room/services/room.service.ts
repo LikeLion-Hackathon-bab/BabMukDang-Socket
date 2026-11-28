@@ -42,8 +42,29 @@ export class RoomStoreService
   private readonly pendingRemovals = new Set<Id>();
   private retryTimer?: NodeJS.Timeout;
   private flushScheduled = false;
+  /** 종료 중이면 저장 실패가 재시도 타이머를 다시 만들지 않는다(재리뷰 R2-11) */
+  private destroying = false;
   /** 저장·삭제 실패 뒤 다시 시도하는 간격 */
   snapshotRetryMs = 2000;
+  /**
+   * 기동 때 전체 복원(loadAll)이 실패했는지. 그동안 오는 시드·나가기·연결은 해당 방 키를
+   * 먼저 읽어 확인하고, 뒤에서 전체 복원을 다시 시도한다(리뷰 S3-(4)).
+   */
+  private restoreUncertain = false;
+  private restoreTimer?: NodeJS.Timeout;
+  /** 전체 복원 재시도 간격 */
+  restoreRetryMs = 5000;
+  /**
+   * 끝난 방(finish 도달 뒤 지움, 재시작 때 finish 스냅샷 버림). 재접속이 Forbidden 대신
+   * 'room-finished' 이유를 받아 결과 화면으로 갈 수 있게 한다(재리뷰 R2-6). 메모리에만 둔다.
+   */
+  private readonly finishedRooms = new Map<Id, number>();
+  finishedTtlMs = 24 * 3600 * 1000;
+  /**
+   * 나가기 알림 뒤 이 시간 안에 온 시드는 나간 사람을 다시 넣지 않는다(재리뷰 R2-5).
+   * 입장 API 가 DB 를 읽은 직후 그 사람이 나가면, 늦게 도착한 권위 시드가 옛 명단을 담고 있다.
+   */
+  departedWindowMs = 10_000;
   isInvitation: boolean;
   constructor(
     private readonly logger: WsLogger,
@@ -69,32 +90,107 @@ export class RoomStoreService
   async onApplicationBootstrap(): Promise<void> {
     const prefix = this.namespacePrefix;
     if (!this.snapshots?.enabled || !prefix) return;
-    const saved = await this.snapshots.loadAll(prefix);
-    let restored = 0;
-    for (const [roomId, json] of saved) {
-      if (this.rooms.has(roomId)) continue;
-      const room = deserializeRoom(json);
-      if (!room || room.roomId !== roomId) continue;
-      // finish 는 Spring 저장이 끝난 방이다. 지우다 실패해 남은 것이므로 되살리지 않는다(리뷰 S3)
-      if (room.stage === 'finish') {
-        void this.removeSnapshot(roomId);
-        continue;
-      }
-      // 준비 카운트다운 타이머는 프로세스와 함께 사라졌다.
-      // 클라이언트도 재연결 시 stage-changed 를 받아 준비를 해제하므로 서버도 맞춘다.
-      for (const p of room.participants.values()) p.ready = false;
-      this.rooms.set(roomId, room);
-      restored++;
+    const saved = await this.snapshots.tryLoadAll(prefix);
+    if (!saved) {
+      this.restoreUncertain = true;
+      this.scheduleRestoreRetry();
+      return;
     }
+    this.restoreEntries(saved, prefix);
+  }
+
+  private restoreEntries(saved: Array<[string, string]>, prefix: string) {
+    let restored = 0;
+    for (const [roomId, json] of saved)
+      if (this.restoreSnapshot(roomId, json) === 'restored') restored++;
     if (restored > 0)
       this.logger.log(`Restored ${restored} room(s) from snapshot (${prefix})`);
   }
 
+  /** 스냅샷 하나를 메모리로 되살린다. 이미 있는 방·지우는 중인 방은 건드리지 않는다 */
+  private restoreSnapshot(
+    roomId: Id,
+    json: string,
+  ): 'restored' | 'finished' | 'skipped' {
+    if (this.rooms.has(roomId) || this.pendingRemovals.has(roomId))
+      return 'skipped';
+    const room = deserializeRoom(json);
+    if (!room || room.roomId !== roomId) return 'skipped';
+    // finish 는 Spring 저장이 끝난 방이다. 지우다 실패해 남은 것이므로 되살리지 않는다(리뷰 S3)
+    if (room.stage === 'finish') {
+      this.markFinished(roomId);
+      void this.removeSnapshot(roomId);
+      return 'finished';
+    }
+    // 준비 카운트다운 타이머는 프로세스와 함께 사라졌다.
+    // 클라이언트도 재연결 시 stage-changed 를 받아 준비를 해제하므로 서버도 맞춘다.
+    for (const p of room.participants.values()) p.ready = false;
+    this.rooms.set(roomId, room);
+    return 'restored';
+  }
+
+  private scheduleRestoreRetry(): void {
+    if (this.restoreTimer || this.destroying) return;
+    this.restoreTimer = setTimeout(() => {
+      this.restoreTimer = undefined;
+      void this.retryRestore();
+    }, this.restoreRetryMs);
+    this.restoreTimer.unref?.();
+  }
+
+  private async retryRestore(): Promise<void> {
+    const prefix = this.namespacePrefix;
+    if (!this.restoreUncertain || !prefix || !this.snapshots?.enabled) return;
+    const saved = await this.snapshots.tryLoadAll(prefix);
+    if (!saved) return this.scheduleRestoreRetry();
+    this.restoreUncertain = false;
+    this.restoreEntries(saved, prefix);
+  }
+
+  /** 전체 복원이 아직이면 이 방의 키를 먼저 읽어 되살린다. 시드·나가기·연결 전에 부른다 */
+  async ensureRestored(roomId: Id): Promise<void> {
+    if (!this.restoreUncertain || this.rooms.has(roomId)) return;
+    if (!this.snapshots?.enabled) return;
+    const json = await this.snapshots.get(roomId);
+    if (typeof json === 'string') {
+      const r = this.restoreSnapshot(roomId, json);
+      if (r === 'restored')
+        this.logger.log(`Restored room ${roomId} on demand (restore pending)`);
+    }
+  }
+
+  /** 시험·점검용 */
+  isRestoreUncertain(): boolean {
+    return this.restoreUncertain;
+  }
+
+  // ===== 끝난 방 =====
+  markFinished(roomId: Id): void {
+    const now = Date.now();
+    for (const [id, at] of this.finishedRooms)
+      if (now - at > this.finishedTtlMs) this.finishedRooms.delete(id);
+    this.finishedRooms.set(roomId, now);
+  }
+
+  /** 최근에 끝난 방인지(메모리에 방이 없을 때만 의미가 있다) */
+  isFinished(roomId: Id): boolean {
+    const at = this.finishedRooms.get(roomId);
+    if (at === undefined) return false;
+    if (Date.now() - at > this.finishedTtlMs) {
+      this.finishedRooms.delete(roomId);
+      return false;
+    }
+    return !this.rooms.has(roomId);
+  }
+
   async onModuleDestroy(): Promise<void> {
+    this.destroying = true;
     for (const room of this.rooms.values())
       if (room.timeout) clearTimeout(room.timeout);
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
+    if (this.restoreTimer) clearTimeout(this.restoreTimer);
+    this.restoreTimer = undefined;
     await this.flush();
     await Promise.all(
       Array.from(this.pendingRemovals).map((id) =>
@@ -104,7 +200,7 @@ export class RoomStoreService
   }
 
   private scheduleRetry(): void {
-    if (this.retryTimer) return;
+    if (this.retryTimer || this.destroying) return;
     this.retryTimer = setTimeout(() => {
       this.retryTimer = undefined;
       for (const id of Array.from(this.pendingRemovals))
@@ -214,6 +310,7 @@ export class RoomStoreService
     this.rooms.set(roomId, room);
     // 같은 id 의 옛 방 삭제가 밀려 있으면 취소한다(새 방 저장이 키를 덮는다)
     this.pendingRemovals.delete(roomId);
+    this.finishedRooms.delete(roomId);
     this.logger.log(
       `Created new room: ${roomId}, stage: ${room.stage} ${JSON.stringify(
         Array.from(room.recentMenu.entries()),
@@ -349,12 +446,14 @@ export class RoomStoreService
     return room.stage;
   }
 
-  getStageState(roomId: string): any {
+  /** 현재 단계 상태를 다시 보내게 한다. target(소켓 id)이 있으면 그 소켓에만 간다 */
+  getStageState(roomId: string, target?: string): void {
     const room = this.rooms.get(roomId);
     if (!room) return;
     this.eventEmitter.emit('request-initial-state', {
       roomId,
       stage: room.stage,
+      target,
     });
   }
   /**
@@ -394,6 +493,8 @@ export class RoomStoreService
     if (this.transitioning.has(roomId)) return false;
     const participant = room.participants.get(userId);
     if (!participant) return false;
+    // 이미 같은 상태면 아무것도 바꾸지 않는다. 준비한 사람이 다시 보내도 카운트다운이 처음부터 다시 돌지 않는다(재리뷰 R2-12)
+    if (participant.ready === isReady) return true;
     if (room.timeout) {
       clearTimeout(room.timeout);
       room.timeout = undefined;
@@ -545,6 +646,7 @@ export class RoomStoreService
     }
     if (!room.participants.has(userId)) return 'noop';
     room.participants.delete(userId);
+    (room.departed ??= new Map()).set(userId, Date.now());
     if (room.timeout) clearTimeout(room.timeout);
     room.timeout = undefined;
     room.location?.votes.forEach((set) => set.delete(userId));
@@ -600,8 +702,18 @@ export class RoomStoreService
     const room = this.rooms.get(roomId);
     if (!room) return;
     const added: string[] = [];
+    const now = Date.now();
+    for (const [uid, at] of room.departed ?? [])
+      if (now - at > this.departedWindowMs) room.departed!.delete(uid);
     for (const p of participants ?? []) {
       if (!p?.userId || room.participants.has(p.userId)) continue;
+      if (room.departed?.has(p.userId)) {
+        // 나가기 알림보다 늦게 도착한 시드(입장 API 가 나가기 전에 읽은 명단)다(재리뷰 R2-5)
+        this.logger.log(
+          `Room ${roomId} seed skipped participant ${p.userId} who just left`,
+        );
+        continue;
+      }
       room.participants.set(p.userId, {
         userId: p.userId,
         username: p.username,

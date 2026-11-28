@@ -7,12 +7,71 @@ import {
   InvitationResultRequestDto,
 } from '../dto/server';
 
-/** 결과 저장 409 인데 data(저장값)가 없음: 확정이 아니라 방이 더 이상 유효하지 않음 */
+/**
+ * 방이 더 이상 유효하지 않아 닫아야 하는 저장 실패.
+ * 409 인데 data(저장값)가 없음(다시 모집 중인 공고, 수락되지 않은 초대),
+ * 404(공고·초대 없음), 400(보낸 값을 Spring 이 받지 않음: 같은 값으로는 다시 해도 실패).
+ */
 export class RoomClosedError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly status?: number,
+  ) {
     super(message);
     this.name = 'RoomClosedError';
   }
+}
+
+/**
+ * meeting-save-failed 의 reason (contracts/socket-followups.md §1).
+ * - timeout: Spring 응답이 5초 안에 오지 않음. 다시 하면 될 수 있다
+ * - server: 5xx·연결 실패. 다시 하면 될 수 있다
+ * - incomplete: 확정값(식당·장소·날짜·시간)이 비어 보낼 수 없음. 고르고 다시 준비하면 된다
+ * - rejected: 키가 틀리거나(401/403) 저장 주소·키가 설정되지 않음. 운영 설정 문제라 다시 해도 안 된다
+ */
+export type MeetingSaveFailReason =
+  | 'timeout'
+  | 'server'
+  | 'incomplete'
+  | 'rejected';
+
+export class MeetingSaveError extends Error {
+  constructor(
+    readonly reason: MeetingSaveFailReason,
+    message: string,
+    readonly status?: number,
+  ) {
+    super(message);
+    this.name = 'MeetingSaveError';
+  }
+
+  get retryable(): boolean {
+    return this.reason !== 'rejected';
+  }
+}
+
+/** 저장 실패를 Client 에 보낼 이유로 나눈다. RoomClosedError 는 호출한 쪽이 먼저 거른다 */
+export function classifySaveError(e: unknown): MeetingSaveError {
+  if (e instanceof MeetingSaveError) return e;
+  const err = e as AxiosError & { name?: string };
+  const status = err?.response?.status;
+  if (status === 401 || status === 403)
+    return new MeetingSaveError(
+      'rejected',
+      `Spring rejected room key (${status})`,
+      status,
+    );
+  if (
+    err?.code === 'ECONNABORTED' ||
+    err?.code === 'ETIMEDOUT' ||
+    err?.name === 'TimeoutError'
+  )
+    return new MeetingSaveError('timeout', err.message ?? 'timeout', status);
+  return new MeetingSaveError(
+    'server',
+    (e instanceof Error ? e.message : String(e)) || 'Unknown error',
+    status,
+  );
 }
 
 export interface InvitationMeetingResult {
@@ -79,7 +138,10 @@ export class ServerService {
     const key = process.env.ROOM_RESULT_KEY;
     const origin = process.env.SPRING_API_SERVER;
     if (!key || !origin)
-      throw new Error('Room result destination is not configured');
+      throw new MeetingSaveError(
+        'rejected',
+        'Room result destination is not configured',
+      );
     const base = origin.replace(/\/+$/, '').replace(/\/api\/v1$/, '');
     try {
       await lastValueFrom(
@@ -96,9 +158,17 @@ export class ServerService {
         if (stored) return stored;
         throw new RoomClosedError(
           err.response.data?.message ?? 'Room result rejected (409)',
+          409,
         );
       }
-      throw e;
+      // 없는 공고·초대(404), 받지 않는 값(400): 같은 값으로 다시 보내도 실패한다(리뷰 S7)
+      if (err.response?.status === 404 || err.response?.status === 400)
+        throw new RoomClosedError(
+          err.response.data?.message ??
+            `Room result rejected (${err.response.status})`,
+          err.response.status,
+        );
+      throw classifySaveError(e);
     }
   }
 

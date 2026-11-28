@@ -42,3 +42,42 @@ export const verifyToken = (
     throw new UnauthorizedException('인증이 유효하지 않습니다.');
   }
 };
+
+// ===== 방 입장 검증 =====
+/** 소켓 미들웨어가 쓰는 방 저장소의 일부 */
+export interface RoomAdmission {
+  canJoin(roomId: string, userId: string): boolean;
+  ensureRestored(roomId: string): Promise<void>;
+  isFinished(roomId: string): boolean;
+}
+
+/**
+ * 방 참여를 확인하고 소켓을 방에 넣는다.
+ * - 기동 때 전체 복원이 실패했으면 이 방의 스냅샷을 먼저 읽는다(리뷰 S3-(4)).
+ * - 이미 끝난 방이면 Forbidden 대신 'Room finished' 와 data.reason='room-finished' 를 준다.
+ *   Client 는 결과(내 밥약) 화면으로 보낸다(재리뷰 R2-6, contracts/socket-followups.md §3).
+ */
+export async function admitToRoom(
+  store: RoomAdmission,
+  socket: Socket,
+  roomId: string,
+  userId: string,
+  next: (err?: Error) => void,
+): Promise<void> {
+  try {
+    if (!store.canJoin(roomId, userId)) await store.ensureRestored(roomId);
+    if (!store.canJoin(roomId, userId)) {
+      if (store.isFinished(roomId)) {
+        const err = new Error('Room finished') as Error & { data?: unknown };
+        err.data = { reason: 'room-finished', roomId: roomId.split(':')[1] };
+        return next(err);
+      }
+      return next(new Error('Forbidden: not a room member'));
+    }
+    (socket.data as { roomId?: string }).roomId = roomId;
+    await socket.join(roomId);
+    next();
+  } catch {
+    next(new Error('Room check failed'));
+  }
+}

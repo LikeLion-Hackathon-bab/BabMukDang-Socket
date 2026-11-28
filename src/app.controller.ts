@@ -33,12 +33,14 @@ export class AppController {
   ) {}
 
   @Post('api/announcement/:announcementId')
-  setUpAnnouncement(
+  async setUpAnnouncement(
     @Param('announcementId') announcementId: string,
     @Body() body: AnnouncementRequestDto,
     @Query('authoritative') authoritative?: string,
   ) {
     const roomId = `announcement:${announcementId}`;
+    // 기동 복원이 실패한 동안에는 이 방의 스냅샷을 먼저 읽는다(리뷰 S3-(4)). 아니면 바로 끝난다
+    await this.announcementStore.ensureRestored(roomId);
     return this.announcementStore.seedFromAnnouncement(
       roomId,
       body,
@@ -47,10 +49,14 @@ export class AppController {
   }
   @Post('api/announcement/:announcementId/leave')
   @HttpCode(200)
-  leaveAnnouncement(
+  async leaveAnnouncement(
     @Param('announcementId') announcementId: string,
     @Body() body: LeaveRoomDto,
   ) {
+    // 복원 대기 중에 온 나가기가 noop 이 되어 나간 사람이 나중에 되살아나지 않게 한다(리뷰 S3-(4))
+    await this.announcementStore.ensureRestored(
+      `announcement:${announcementId}`,
+    );
     return {
       result: this.announcementStore.leaveRoom(
         `announcement:${announcementId}`,
@@ -61,10 +67,12 @@ export class AppController {
   }
   @Post('api/invitation/:invitationId/leave')
   @HttpCode(200)
-  leaveInvitation(
+  async leaveInvitation(
     @Param('invitationId') invitationId: string,
     @Body() body: LeaveRoomDto,
   ) {
+    // 복원 대기 중에 온 나가기가 noop 이 되어 나간 사람이 나중에 되살아나지 않게 한다(리뷰 S3-(4))
+    await this.invitationStore.ensureRestored(`invitation:${invitationId}`);
     return {
       result: this.invitationStore.leaveRoom(
         `invitation:${invitationId}`,
@@ -74,12 +82,13 @@ export class AppController {
     };
   }
   @Post('api/invitation/:invitationId')
-  setUpInvitation(
+  async setUpInvitation(
     @Param('invitationId') invitationId: string,
     @Body() body: InvitationRequestDto,
     @Query('authoritative') authoritative?: string,
   ) {
     const roomId = `invitation:${invitationId}`;
+    await this.invitationStore.ensureRestored(roomId);
     return this.invitationStore.seedFromInvitation(
       roomId,
       body,

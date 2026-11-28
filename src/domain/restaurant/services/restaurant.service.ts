@@ -37,12 +37,21 @@ export class RestaurantService extends BaseService<RestaurantStore> {
     );
     eventEmitter.on(
       'request-initial-state',
-      ({ roomId, stage }: { roomId: string; stage: string }) => {
+      ({
+        roomId,
+        stage,
+        target,
+      }: {
+        roomId: string;
+        stage: string;
+        target?: string;
+      }) => {
         if (stage !== 'restaurant') return;
         void this.getStepState(roomId)
           .then((initialState) => {
             eventEmitter.emit('initial-state-response', {
               roomId,
+              target,
               stage,
               initialState: {
                 ...initialState,
