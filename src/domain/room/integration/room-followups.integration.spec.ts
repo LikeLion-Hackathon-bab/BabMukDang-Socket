@@ -60,6 +60,9 @@ function seedThree(store: RoomStoreService, roomId: string, users: string[]) {
 class StatusSpring {
   status = 204;
   delayMs = 0;
+  /** 4xx 본문. 기본은 Spring ApiResponse 업무 오류 */
+  body: unknown = undefined;
+  contentType = 'application/json';
   calls = 0;
   private server = http.createServer((req, res) => {
     req.resume();
@@ -68,8 +71,12 @@ class StatusSpring {
       setTimeout(() => {
         res.statusCode = this.status;
         if (this.status >= 400) {
-          res.setHeader('content-type', 'application/json');
-          res.end(JSON.stringify({ code: `HTTP_${this.status}` }));
+          res.setHeader('content-type', this.contentType);
+          const b = this.body ?? {
+            code: `HTTP_${this.status}`,
+            message: '공고를 찾을 수 없습니다.',
+          };
+          res.end(typeof b === 'string' ? b : JSON.stringify(b));
         } else res.end();
       }, this.delayMs);
     });
@@ -160,7 +167,43 @@ describe('S7 meeting-save-failed 의 이유와 재시도 가능 여부', () => {
     expect(ctx.store.getRoom(ctx.ROOM)).toBeUndefined();
   });
 
-  it('400(받지 않는 값) → 방을 닫는다', async () => {
+  it('FU-2: Spring 의 경로 404(SPRING_API_SERVER 오설정)는 방을 닫지 않고 rejected', async () => {
+    ctx = await setupSave(404);
+    ctx.spring.body = {
+      code: 'HTTP_404',
+      message: '요청한 경로를 찾을 수 없습니다.',
+    };
+    ctx.complete();
+    await sleep(300);
+    expect(ctx.dissolved).toHaveLength(0);
+    expect(ctx.failed()).toEqual([
+      { reason: 'rejected', message: expect.any(String), retryable: false },
+    ]);
+    expect(ctx.store.getRoom(ctx.ROOM)).toBeDefined();
+  });
+
+  it('FU-2: 프록시 HTML 404·본문 없는 400·405 는 방을 닫지 않는다', async () => {
+    for (const [status, type, body] of [
+      [404, 'text/html', '<html>404 Not Found</html>'],
+      [400, 'text/plain', ''],
+      [405, 'application/json', { code: 'HTTP_405', message: 'x' }],
+    ] as const) {
+      ctx = await setupSave(status);
+      ctx.spring.contentType = type;
+      ctx.spring.body = body;
+      ctx.complete();
+      await sleep(300);
+      expect(ctx.dissolved).toHaveLength(0);
+      expect(ctx.failed()[0]).toMatchObject({
+        reason: 'rejected',
+        retryable: false,
+      });
+      await ctx.spring.stop();
+      ctx = undefined;
+    }
+  });
+
+  it('400(Spring 업무 오류 본문) → 방을 닫는다', async () => {
     ctx = await setupSave(400);
     ctx.complete();
     await sleep(300);
@@ -454,15 +497,17 @@ describe('방 저장소 (R2-5, R2-11, R2-12, S3-(4), R2-6)', () => {
     b.isInvitation = false;
     await b.onApplicationBootstrap();
     expect(b.getRoom(ROOM)).toBeUndefined();
-    expect(b.isFinished(ROOM)).toBe(true);
+    expect(b.isFinished(ROOM, '1')).toBe(true);
+    // 끝날 때의 참여자가 아니면 알 수 없다(FU-12)
+    expect(b.isFinished(ROOM, '9')).toBe(false);
     // 같은 id 로 새 방이 생기면 끝난 방 표시는 지운다
     seedThree(b, ROOM, ['1', '2']);
-    expect(b.isFinished(ROOM)).toBe(false);
+    expect(b.isFinished(ROOM, '1')).toBe(false);
   });
 
   it('R2-6: 끝난 방에 연결하면 Room finished 와 reason 을 준다', async () => {
     const store = new RoomStoreService(quietLogger as never, serverService);
-    store.markFinished('announcement:97');
+    store.markFinished('announcement:97', ['1']);
     const socket = { data: {}, join: jest.fn() } as unknown as Socket;
     const next = jest.fn();
     await admitToRoom(store, socket, 'announcement:97', '1', next);
@@ -471,6 +516,11 @@ describe('방 저장소 (R2-5, R2-11, R2-12, S3-(4), R2-6)', () => {
     expect(err.data).toEqual({ reason: 'room-finished', roomId: '97' });
     await admitToRoom(store, socket, 'announcement:98', '1', next);
     expect((next.mock.calls[1][0] as Error).message).toBe(
+      'Forbidden: not a room member',
+    );
+    // 비참여자는 끝난 방인지 알 수 없다(FU-12)
+    await admitToRoom(store, socket, 'announcement:97', '9', next);
+    expect((next.mock.calls[2][0] as Error).message).toBe(
       'Forbidden: not a room member',
     );
   });
@@ -537,7 +587,6 @@ describe('게이트웨이 응답 범위 (R2-7, R2-8)', () => {
       ev: 'action-rejected',
       payload: {
         reason: 'locked',
-        event: 'vote-location',
         stage: 'location-vote',
         message: expect.any(String),
       },

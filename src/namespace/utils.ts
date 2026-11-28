@@ -47,8 +47,8 @@ export const verifyToken = (
 /** 소켓 미들웨어가 쓰는 방 저장소의 일부 */
 export interface RoomAdmission {
   canJoin(roomId: string, userId: string): boolean;
-  ensureRestored(roomId: string): Promise<void>;
-  isFinished(roomId: string): boolean;
+  ensureRestored(roomId: string): Promise<'ok' | 'unavailable'>;
+  isFinished(roomId: string, userId: string): boolean;
 }
 
 /**
@@ -64,10 +64,20 @@ export async function admitToRoom(
   userId: string,
   next: (err?: Error) => void,
 ): Promise<void> {
+  const pending = () => {
+    // 일시적이다. Client 는 Forbidden 처럼 영구 거절로 보지 말고 다시 연결한다(후속 리뷰 FU-7)
+    const err = new Error('Room check failed') as Error & { data?: unknown };
+    err.data = { reason: 'restore-pending', retryable: true };
+    return err;
+  };
   try {
-    if (!store.canJoin(roomId, userId)) await store.ensureRestored(roomId);
+    if (
+      !store.canJoin(roomId, userId) &&
+      (await store.ensureRestored(roomId)) === 'unavailable'
+    )
+      return next(pending());
     if (!store.canJoin(roomId, userId)) {
-      if (store.isFinished(roomId)) {
+      if (store.isFinished(roomId, userId)) {
         const err = new Error('Room finished') as Error & { data?: unknown };
         err.data = { reason: 'room-finished', roomId: roomId.split(':')[1] };
         return next(err);
@@ -78,6 +88,6 @@ export async function admitToRoom(
     await socket.join(roomId);
     next();
   } catch {
-    next(new Error('Room check failed'));
+    next(pending());
   }
 }

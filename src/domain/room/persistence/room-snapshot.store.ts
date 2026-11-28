@@ -110,6 +110,8 @@ export class RedisRoomSnapshotStore
       maxRetriesPerRequest: 1,
       // 끊긴 동안 쓰기를 쌓아 두지 않는다(다음 변경 때 최신 상태를 다시 쓴다)
       enableOfflineQueue: false,
+      // Redis 가 연결은 됐는데 응답을 멈추면 명령이 끝나지 않는다. 2초로 끊는다(후속 리뷰 FU-3)
+      commandTimeout: 2000,
       retryStrategy: (times) => Math.min(times * 200, 2000),
     });
     this.redis.on('error', (e: Error) => this.warn(`redis: ${e.message}`));
@@ -140,12 +142,26 @@ export class RedisRoomSnapshotStore
   }
 
   async get(roomId: string): Promise<string | null | undefined> {
+    // 소켓 연결·시드가 이 값을 기다린다. 연결 단계에서 멈춰도 loadTimeoutMs 안에 끝낸다(FU-3)
+    let timer: NodeJS.Timeout | undefined;
     try {
-      await this.ready();
-      return await this.redis.get(this.key(roomId));
+      return await Promise.race([
+        (async () => {
+          await this.ready();
+          return this.redis.get(this.key(roomId));
+        })(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error('timeout')),
+            this.opts.loadTimeoutMs,
+          );
+        }),
+      ]);
     } catch (e) {
       this.warn(`방 상태 읽기 실패(${roomId}): ${(e as Error).message}`);
       return undefined;
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -186,7 +202,8 @@ export class RedisRoomSnapshotStore
     try {
       return await Promise.race([work, timeout]);
     } catch (e) {
-      this.logger.warn(
+      // 재시도마다 찍히므로 10초에 한 번만 남긴다(FU-14)
+      this.warn(
         `방 상태 복원 실패, 빈 상태로 시작하고 다시 시도합니다: ${(e as Error).message}`,
       );
       return undefined;

@@ -27,6 +27,13 @@ import type { Restaurant } from 'src/domain/restaurant/types/restaurant.type';
 import type { LocationCandidate } from 'src/domain/location/types/location.type';
 import { checkStageOutcome, type StageRetry } from '../services/stage-outcome';
 
+/** Spring 결과 저장이 받는 이름(앞뒤 공백 제외 1–255자). 아니면 undefined */
+export function validName(v: unknown): string | undefined {
+  if (typeof v !== 'string') return undefined;
+  const t = v.trim();
+  return t.length >= 1 && t.length <= 255 ? t : undefined;
+}
+
 /** meeting-save-failed 의 사용자 안내 문구 */
 const SAVE_FAIL_MESSAGE: Record<MeetingSaveFailReason, string> = {
   timeout: '저장 응답이 늦어요. 잠시 뒤 다시 준비해 주세요.',
@@ -48,7 +55,10 @@ export class RoomHandlers {
     emitter.on(
       'final-state-response',
       ({ roomId, finalState }: { roomId: string; finalState: FinalState }) => {
-        void this.roomService.getStage(roomId);
+        // 동점·공통 날짜/시간 없음이면 그 단계는 정해지지 않았다. 확정값을 보내지 않는다.
+        // 화면은 stage-changed {reason, message} 만 받는다(검증 16 R-2, contracts/socket-followups.md §6)
+        const room = this.roomService.getRoom(roomId);
+        if (room && checkStageOutcome(room, room.stage)) return;
         server.to(roomId).emit('final-state-response', {
           roomId,
           finalState,
@@ -106,9 +116,9 @@ export class RoomHandlers {
       `Rejected ${event ?? 'change'} from ${client.id} in locked room ${roomId}`,
     );
     // 거부됐다는 신호와 현재 집계는 보낸 사람에게만 보낸다(재리뷰 R2-8). 전에는 거부마다 방 전체에 방송했다
+    // 모양은 다른 action-rejected 와 같은 {reason, stage, message}(리뷰 608d164 N2)
     client.emit('action-rejected', {
       reason: 'locked',
-      event,
       stage: this.roomService.getStage(roomId),
       message: '모두 준비해서 지금은 바꿀 수 없어요.',
     });
@@ -390,7 +400,13 @@ export class RoomHandlers {
   ) {
     const room = this.roomService.getRoom(roomId);
     if (!room) return;
-    if (retry.retryStage !== stage) {
+    if (retry.retryStage === stage) {
+      // 같은 단계 재투표: 동점 첫 후보로 계산된 확정값을 남기지 않는다(후속 리뷰 FU-16)
+      if (stage === 'location-vote') room.final.location = undefined;
+      else if (stage === 'menu') room.final.menu = undefined;
+      else if (stage === 'restaurant') room.final.restaurant = undefined;
+      else if (stage === 'date') room.final.date = '';
+    } else {
       // 공통 시간 없음 → 날짜부터 다시. 날짜 선택은 남겨 고칠 수 있게, 시간 선택·확정값은 비운다
       room.time = undefined;
       room.final.time = '';
@@ -508,13 +524,15 @@ export class RoomHandlers {
       new RegExp(`^${when.time}\\s*[–-]`).test(t),
     );
     final.date = date;
-    final.time = range ?? when.time;
+    // 보낸 시간 범위가 같은 시각으로 시작하면(날짜만 달랐음) 합의된 범위를 그대로 둔다(후속 리뷰 FU-9)
+    if (!new RegExp(`^${when.time}(\\s*[–-]|$)`).test(final.time ?? ''))
+      final.time = range ?? when.time;
     return true;
   }
 
   private async persistAnnouncementResult(server: Server, roomId: string) {
     const final = this.roomService.getFinalState(roomId);
-    const restaurant = final?.restaurant?.name;
+    const restaurant = validName(final?.restaurant?.name);
     if (!final || !restaurant)
       throw new MeetingSaveError(
         'incomplete',
@@ -555,8 +573,9 @@ export class RoomHandlers {
       throw new RoomClosedError(`Invalid invitation id ${id}`, 400);
     const final = this.roomService.getFinalState(roomId);
     const meetingAt = toKstOffsetDateTime(final?.date, final?.time);
-    const location = final?.location?.placeName;
-    const restaurant = final?.restaurant?.name;
+    // Spring 은 1–255자만 받는다(400 → 방 닫힘). 보내기 전에 걸러 incomplete 로 다시 고르게 한다(FU-8)
+    const location = validName(final?.location?.placeName);
+    const restaurant = validName(final?.restaurant?.name);
     if (!final || !meetingAt || !location || !restaurant)
       throw new MeetingSaveError(
         'incomplete',

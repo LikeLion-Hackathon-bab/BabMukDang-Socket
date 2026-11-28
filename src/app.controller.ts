@@ -7,6 +7,7 @@ import {
   Post,
   Query,
   HttpCode,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { RoomKeyGuard } from './room-key.guard';
 import { RoomStoreService } from './domain/room/services/room.service';
@@ -32,6 +33,18 @@ export class AppController {
     private readonly invitationStore: RoomStoreService,
   ) {}
 
+  /**
+   * 기동 복원이 실패한 동안 그 방의 스냅샷도 읽지 못하면 새 방을 만들지 않고 503 을 준다.
+   * 새 waiting 방이 Redis 의 진행 상태를 덮어쓰기 때문이다(후속 리뷰 FU-4).
+   * Spring RoomEntryService 는 실패를 "잠시 후 다시 시도"로 처리한다.
+   */
+  private async ensureAvailable(store: RoomStoreService, roomId: string) {
+    if ((await store.ensureRestored(roomId)) === 'unavailable')
+      throw new ServiceUnavailableException(
+        'Room state is being restored. Retry shortly.',
+      );
+  }
+
   @Post('api/announcement/:announcementId')
   async setUpAnnouncement(
     @Param('announcementId') announcementId: string,
@@ -40,7 +53,7 @@ export class AppController {
   ) {
     const roomId = `announcement:${announcementId}`;
     // 기동 복원이 실패한 동안에는 이 방의 스냅샷을 먼저 읽는다(리뷰 S3-(4)). 아니면 바로 끝난다
-    await this.announcementStore.ensureRestored(roomId);
+    await this.ensureAvailable(this.announcementStore, roomId);
     return this.announcementStore.seedFromAnnouncement(
       roomId,
       body,
@@ -53,14 +66,11 @@ export class AppController {
     @Param('announcementId') announcementId: string,
     @Body() body: LeaveRoomDto,
   ) {
-    // 복원 대기 중에 온 나가기가 noop 이 되어 나간 사람이 나중에 되살아나지 않게 한다(리뷰 S3-(4))
-    await this.announcementStore.ensureRestored(
-      `announcement:${announcementId}`,
-    );
+    // 복원 대기 중이면 그 방을 먼저 되살리고, 못 읽으면 미뤄 둔다(리뷰 S3-(4), FU-6)
     return {
-      result: this.announcementStore.leaveRoom(
+      result: await this.announcementStore.leaveRoomRestoring(
         `announcement:${announcementId}`,
-        body.userId,
+        String(body.userId),
         body.dissolve === true,
       ),
     };
@@ -71,12 +81,11 @@ export class AppController {
     @Param('invitationId') invitationId: string,
     @Body() body: LeaveRoomDto,
   ) {
-    // 복원 대기 중에 온 나가기가 noop 이 되어 나간 사람이 나중에 되살아나지 않게 한다(리뷰 S3-(4))
-    await this.invitationStore.ensureRestored(`invitation:${invitationId}`);
+    // 복원 대기 중이면 그 방을 먼저 되살리고, 못 읽으면 미뤄 둔다(리뷰 S3-(4), FU-6)
     return {
-      result: this.invitationStore.leaveRoom(
+      result: await this.invitationStore.leaveRoomRestoring(
         `invitation:${invitationId}`,
-        body.userId,
+        String(body.userId),
         body.dissolve === true,
       ),
     };
@@ -88,7 +97,7 @@ export class AppController {
     @Query('authoritative') authoritative?: string,
   ) {
     const roomId = `invitation:${invitationId}`;
-    await this.invitationStore.ensureRestored(roomId);
+    await this.ensureAvailable(this.invitationStore, roomId);
     return this.invitationStore.seedFromInvitation(
       roomId,
       body,

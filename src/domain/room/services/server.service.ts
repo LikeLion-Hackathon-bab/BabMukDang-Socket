@@ -50,6 +50,24 @@ export class MeetingSaveError extends Error {
   }
 }
 
+/** Spring 전역 처리기가 "경로 없음"에 쓰는 문구. 업무 404 와 구분한다 */
+export const SPRING_PATH_NOT_FOUND = '요청한 경로를 찾을 수 없습니다.';
+
+/**
+ * Spring ApiResponse 본문({code:"HTTP_4xx", message})을 가진 업무 거절인지.
+ * 프록시 HTML, 빈 본문, Spring 의 "경로 없음" 404 는 아니다.
+ */
+export function isSpringBusinessError(err: AxiosError): boolean {
+  const res = err.response;
+  if (!res) return false;
+  const type = String(res.headers?.['content-type'] ?? '');
+  const body = res.data as { code?: unknown; message?: unknown } | undefined;
+  if (!type.includes('json') || !body || typeof body !== 'object') return false;
+  if (body.code !== `HTTP_${res.status}`) return false;
+  if (typeof body.message !== 'string' || !body.message.trim()) return false;
+  return body.message.trim() !== SPRING_PATH_NOT_FOUND;
+}
+
 /** 저장 실패를 Client 에 보낼 이유로 나눈다. RoomClosedError 는 호출한 쪽이 먼저 거른다 */
 export function classifySaveError(e: unknown): MeetingSaveError {
   if (e instanceof MeetingSaveError) return e;
@@ -60,6 +78,22 @@ export function classifySaveError(e: unknown): MeetingSaveError {
       'rejected',
       `Spring rejected room key (${status})`,
       status,
+    );
+  // 404·400(업무 거절이 아닌 것: 경로 오설정·프록시)·405 는 설정 문제라 다시 해도 같다(FU-2, FU-15)
+  if (status === 404 || status === 400 || status === 405)
+    return new MeetingSaveError(
+      'rejected',
+      `Spring result endpoint answered ${status} (check SPRING_API_SERVER)`,
+      status,
+    );
+  // 키에 헤더로 보낼 수 없는 문자가 있으면 요청 전에 TypeError 가 난다(FU-15)
+  if (
+    (err as { code?: string })?.code === 'ERR_INVALID_CHAR' ||
+    (e instanceof TypeError && /header/i.test(e.message))
+  )
+    return new MeetingSaveError(
+      'rejected',
+      'ROOM_RESULT_KEY has characters not allowed in a header',
     );
   if (
     err?.code === 'ECONNABORTED' ||
@@ -161,12 +195,14 @@ export class ServerService {
           409,
         );
       }
-      // 없는 공고·초대(404), 받지 않는 값(400): 같은 값으로 다시 보내도 실패한다(리뷰 S7)
-      if (err.response?.status === 404 || err.response?.status === 400)
+      // Spring 이 업무로 거절한 404(공고·초대 없음)와 400(값 거부)만 방을 닫는다(리뷰 S7).
+      // 경로 404(SPRING_API_SERVER 오설정), 프록시 HTML 404, 본문 없는 404 는 설정 문제라
+      // 방을 지우지 않고 rejected 로 알린다(후속 리뷰 FU-2)
+      const status = err.response?.status;
+      if ((status === 404 || status === 400) && isSpringBusinessError(err))
         throw new RoomClosedError(
-          err.response.data?.message ??
-            `Room result rejected (${err.response.status})`,
-          err.response.status,
+          err.response?.data?.message ?? `Room result rejected (${status})`,
+          status,
         );
       throw classifySaveError(e);
     }
