@@ -92,8 +92,7 @@ export class LocationHandlers {
       `User ${userInfo.username} voted for location ${candidateId} in room ${roomId}`,
     );
 
-    const candidates: LocationCandidateDto[] =
-      this.locationService.getCandidates(roomId);
+    const candidates = this.locationService.getCandidatesWithVoters(roomId);
 
     const voteState = this.locationService.getSerializedVoteStates(roomId);
     const responseDto = {
