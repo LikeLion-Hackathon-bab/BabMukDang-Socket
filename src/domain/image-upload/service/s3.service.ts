@@ -23,6 +23,10 @@ export function s3ClientConfig(
     );
   return {
     region: env.AWS_REGION!,
+    // SDK 기본값(WHEN_SUPPORTED)이면 서명 URL 에 빈 본문 CRC32(x-amz-checksum-crc32=AAAAAA==)가 붙어
+    // 실제 파일 PUT 이 체크섬 불일치로 거부될 수 있다. 필요할 때만 계산한다(재리뷰 조건 2)
+    requestChecksumCalculation: 'WHEN_REQUIRED',
+    responseChecksumValidation: 'WHEN_REQUIRED',
     ...(accessKeyId && secretAccessKey
       ? { credentials: { accessKeyId, secretAccessKey } }
       : {}),

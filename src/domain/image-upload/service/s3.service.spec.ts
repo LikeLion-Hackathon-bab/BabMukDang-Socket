@@ -26,6 +26,8 @@ describe('S3Client 생성 옵션', () => {
     for (const [opts] of calls)
       expect(opts).toEqual({
         region: 'ap-northeast-2',
+        requestChecksumCalculation: 'WHEN_REQUIRED',
+        responseChecksumValidation: 'WHEN_REQUIRED',
         credentials: { accessKeyId: 'AKIATEST', secretAccessKey: 'secret' },
       });
   });
@@ -36,14 +38,26 @@ describe('S3Client 생성 옵션', () => {
     delete process.env.AWS_SECRET_ACCESS_KEY;
     new S3Service();
     for (const [opts] of (S3Client as unknown as jest.Mock).mock.calls) {
-      expect(opts).toEqual({ region: 'ap-northeast-2' });
+      expect(opts).toEqual({
+        region: 'ap-northeast-2',
+        requestChecksumCalculation: 'WHEN_REQUIRED',
+        responseChecksumValidation: 'WHEN_REQUIRED',
+      });
       expect(opts).not.toHaveProperty('credentials');
     }
     expect(
       s3ClientConfig({ AWS_REGION: 'r', AWS_ACCESS_KEY_ID: 'only-id' }),
-    ).toEqual({ region: 'r' });
+    ).toEqual({
+      region: 'r',
+      requestChecksumCalculation: 'WHEN_REQUIRED',
+      responseChecksumValidation: 'WHEN_REQUIRED',
+    });
     expect(
       s3ClientConfig({ AWS_REGION: 'r', AWS_SECRET_ACCESS_KEY: 'only-secret' }),
-    ).toEqual({ region: 'r' });
+    ).toEqual({
+      region: 'r',
+      requestChecksumCalculation: 'WHEN_REQUIRED',
+      responseChecksumValidation: 'WHEN_REQUIRED',
+    });
   });
 });
