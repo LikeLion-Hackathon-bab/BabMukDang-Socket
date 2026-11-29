@@ -795,6 +795,11 @@ export class RoomStoreService
     const room = this.rooms.get(roomId);
     if (!room) return;
 
+    // 방 안 번호를 1씩 매긴다. 예전 스냅샷(번호 없음)은 남은 메시지의 가장 큰 번호에서 이어 간다
+    const last =
+      room.chatSeq ?? Math.max(0, ...room.chat.map((m) => m.seq ?? 0));
+    room.chatSeq = last + 1;
+    message.seq = room.chatSeq;
     room.chat.push(message);
     // 최근 100개만 유지
     if (room.chat.length > 100) {
@@ -809,6 +814,32 @@ export class RoomStoreService
   getChatMessages(roomId: string): ChatMessage[] {
     const room = this.rooms.get(roomId);
     return room?.chat || [];
+  }
+
+  /** 같은 사람이 같은 화면 id 로 이미 보낸 메시지(최근 100개 안에서) */
+  findChatByClientId(
+    roomId: string,
+    userId: string,
+    clientMessageId: string,
+  ): ChatMessage | undefined {
+    return this.rooms
+      .get(roomId)
+      ?.chat.find(
+        (m) =>
+          m.clientMessageId === clientMessageId &&
+          String(m.user?.userId) === String(userId),
+      );
+  }
+
+  /** afterSeq 다음 메시지들(남아 있는 최근 100개 안에서) */
+  getChatAfter(roomId: string, afterSeq: number): ChatMessage[] {
+    return (this.rooms.get(roomId)?.chat ?? []).filter(
+      (m) => (m.seq ?? 0) > afterSeq,
+    );
+  }
+
+  getChatSeq(roomId: string): number {
+    return this.rooms.get(roomId)?.chatSeq ?? 0;
   }
 
   /**

@@ -60,6 +60,8 @@ export interface RoomStore {
   extended?: boolean;
   /** 재조율(앞 단계로 돌아가기)을 쓴 횟수 */
   recoordinations?: number;
+  /** 마지막으로 준 채팅 번호 */
+  chatSeq?: number;
 }
 
 export interface ExtendedParticipant extends Participant {
