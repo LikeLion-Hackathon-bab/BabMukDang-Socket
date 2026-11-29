@@ -1,7 +1,12 @@
 name: Deploy to EC2 on main
 
+# main 에 합쳐진 커밋의 CI 가 통과한 뒤에만 배포한다. 깨진 main 이 배포되지 않게 하려는 것이다.
+# 손으로 돌릴 때(workflow_dispatch)는 CI 를 기다리지 않는다. 급할 때 쓰는 길이다.
+# 배포 뒤 공개 주소를 확인하고, 실패하면 deploy.sh socket rollback 으로 이전 이미지로 되돌린다.
 on:
-  push:
+  workflow_run:
+    workflows: ['CI']
+    types: [completed]
     branches: ['main']
   workflow_dispatch:
 
@@ -15,33 +20,89 @@ concurrency:
 
 jobs:
   deploy:
+    # main push 의 CI 가 성공했을 때, 또는 main 에서 손으로 돌렸을 때만 배포한다
+    if: >-
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
+    env:
+      DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+      SMOKE_URL: ${{ vars.SMOKE_URL_SOCKET || 'https://ws.15-164-212-221.sslip.io/socket.io/?EIO=4&transport=polling' }}
     steps:
+      # CI 를 기다리는 동안 main 에 새 커밋이 들어왔으면 이 커밋은 건너뛴다. 새 커밋의 CI 가 끝나면 그 커밋이 배포된다
+      - name: Skip if main moved on
+        id: latest
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tip=$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq .sha)
+          if [ "$tip" != "$DEPLOY_SHA" ]; then
+            echo "::notice::main 이 ${tip::7} 로 바뀌어 ${DEPLOY_SHA::7} 배포를 건너뜁니다"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Configure AWS credentials (OIDC)
+        if: steps.latest.outputs.skip != 'true'
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
 
-      - name: Deploy on EC2 via SSM (build on host, restart socket only)
-        env:
-          INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+      - name: Deploy, smoke test, roll back on failure
+        if: steps.latest.outputs.skip != 'true'
         run: |
           set -euo pipefail
-          CID=$(aws ssm send-command \
-            --instance-ids "$INSTANCE_ID" \
-            --document-name AWS-RunShellScript \
-            --comment "BabMukDang-Socket ${GITHUB_SHA::7}" \
-            --timeout-seconds 600 \
-            --parameters "$(jq -nc --arg c "/opt/babmuckdang/deploy.sh socket ${GITHUB_SHA}" '{commands:[$c],executionTimeout:["1500"]}')" \
-            --query Command.CommandId --output text)
-          echo "SSM command: $CID"
-          while :; do
-            S=$(aws ssm get-command-invocation --command-id "$CID" --instance-id "$INSTANCE_ID" --query Status --output text 2>/dev/null || echo Pending)
-            case "$S" in Success|Failed|Cancelled|TimedOut) break;; esac
-            sleep 10
-          done
-          aws ssm get-command-invocation --command-id "$CID" --instance-id "$INSTANCE_ID" \
-            --query '[StandardOutputContent,StandardErrorContent]' --output text | tail -n 80
-          [ "$S" = Success ] || { echo "Deploy $S"; exit 1; }
+          # SSM 으로 서버에서 명령 하나를 돌리고 끝날 때까지 기다린다. 성공이면 0
+          ssm_run() {
+            local cmd="$1" cid s
+            cid=$(aws ssm send-command \
+              --instance-ids "$INSTANCE_ID" \
+              --document-name AWS-RunShellScript \
+              --comment "BabMukDang-Socket ${DEPLOY_SHA::7}" \
+              --timeout-seconds 600 \
+              --parameters "$(jq -nc --arg c "$cmd" '{commands:[$c],executionTimeout:["1500"]}')" \
+              --query Command.CommandId --output text)
+            echo "SSM command: $cid ($cmd)"
+            while :; do
+              s=$(aws ssm get-command-invocation --command-id "$cid" --instance-id "$INSTANCE_ID" --query Status --output text 2>/dev/null || echo Pending)
+              case "$s" in Success|Failed|Cancelled|TimedOut) break;; esac
+              sleep 10
+            done
+            aws ssm get-command-invocation --command-id "$cid" --instance-id "$INSTANCE_ID" \
+              --query '[StandardOutputContent,StandardErrorContent]' --output text | tail -n 80
+            echo "SSM status: $s"
+            [ "$s" = Success ]
+          }
+          # 공개 주소가 200 을 돌려줄 때까지 5초 간격으로 12번 본다
+          smoke() {
+            for i in $(seq 1 12); do
+              code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$SMOKE_URL" || true)
+              echo "smoke $i: $code"
+              [ "$code" = 200 ] && return 0
+              sleep 5
+            done
+            return 1
+          }
+
+          # deploy.sh 는 새 컨테이너가 뜨지 않으면 이전 것을 그대로 두고 실패한다. 이때는 되돌릴 것이 없다
+          ssm_run "/opt/babmuckdang/deploy.sh socket ${DEPLOY_SHA}" || { echo "::error::배포 실패. 이전 버전이 계속 돌고 있습니다"; exit 1; }
+
+          if smoke; then
+            echo "배포와 확인 완료: ${DEPLOY_SHA::7}"
+            exit 0
+          fi
+
+          echo "::error::배포 뒤 $SMOKE_URL 확인 실패. 이전 이미지로 되돌립니다"
+          if ssm_run "/opt/babmuckdang/deploy.sh socket rollback" && smoke; then
+            echo "::error::되돌리기 완료. ${DEPLOY_SHA::7} 는 배포되지 않았습니다"
+          else
+            echo "::error::되돌리기도 실패했습니다. 서버를 직접 확인해야 합니다"
+          fi
+          exit 1
