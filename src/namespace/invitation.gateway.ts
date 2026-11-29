@@ -8,7 +8,12 @@ import {
 import { Inject, UseInterceptors } from '@nestjs/common';
 import { Socket, Server } from 'socket.io';
 import { JwtService } from '@nestjs/jwt';
-import { admitToRoom, verifyToken, getWsCtx } from './utils';
+import {
+  admitToRoom,
+  closeWhenTokenExpires,
+  verifyToken,
+  getWsCtx,
+} from './utils';
 import { WsLogger } from 'src/domain/common/logger/ws-logger.service';
 import { WsErrorInterceptor } from 'src/domain/common/ws-error.interceptor';
 import { RoomStoreService } from 'src/domain/room';
@@ -118,6 +123,7 @@ export class InvitationGateway
         if (!token) return next(new Error('Unauthorized: token missing'));
 
         const userInfo = verifyToken(token, this.jwtService);
+        closeWhenTokenExpires(socket, userInfo.exp);
         // 2) roomId 확보 (없으면 참여 중인 방을 자동 탐색)
         let rawRoomId = socket.handshake.query.roomId as string | undefined;
 
