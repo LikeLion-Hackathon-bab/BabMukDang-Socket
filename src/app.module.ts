@@ -2,11 +2,7 @@ import { Module } from '@nestjs/common';
 import { AppController } from './app.controller';
 import { ConfigModule } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
-import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
-import { WsErrorInterceptor } from './domain/common/ws-error.interceptor';
-import { WsRoomRequiredGuard } from './domain/common/ws-room-required.guard';
 import { LoggerModule } from './domain/common/logger/logger.module';
-import { WsContextInterceptor } from './domain/common/logger/ws-context.interceptor';
 import { AnnouncementModule } from './namespace/announcement.module';
 import { InvitationModule } from './namespace/invitation.module';
 import { ImageUploadModule } from './domain/image-upload/image-upload.module';
@@ -29,11 +25,6 @@ import { RoomPersistenceModule } from './domain/room/persistence/room-persistenc
     }),
   ],
   controllers: [AppController],
-  providers: [
-    ServerService,
-    { provide: APP_INTERCEPTOR, useClass: WsContextInterceptor },
-    { provide: APP_INTERCEPTOR, useClass: WsErrorInterceptor },
-    { provide: APP_GUARD, useClass: WsRoomRequiredGuard },
-  ],
+  providers: [ServerService],
 })
 export class AppModule {}
