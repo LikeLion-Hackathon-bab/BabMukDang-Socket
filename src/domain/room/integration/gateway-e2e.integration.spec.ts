@@ -112,6 +112,13 @@ class FakeUpstreams {
 }
 
 let seq = 0;
+// 시간 고르기는 오늘 지난 시각을 막는다(F62). 날짜를 고정하면 그날이 지난 뒤 시험이 깨지므로
+// 한국 날짜 기준 며칠 뒤로 잡는다. D2 < D3 < D4 < D5.
+const kstDayAfter = (days: number) =>
+  new Date(Date.now() + 9 * 3600_000 + days * 86400_000)
+    .toISOString()
+    .slice(0, 10);
+const [D2, D3, D4, D5] = [3, 4, 5, 6].map(kstDayAfter);
 const newRoomId = () => `${(Date.now() % 100000) * 10 + (seq++ % 10)}`;
 
 /** 같은 순간(같은 이벤트 루프 차례)에 3명이 보낸다 */
@@ -529,12 +536,12 @@ describe('게이트웨이 E2E (socket.io-client 3명)', () => {
     const [a, b, c] = clients;
     await allReadyAndAdvance(clients, 'date');
 
-    a.socket.emit('pick-dates', { dates: ['2026-12-03', '2026-12-04'] });
-    b.socket.emit('pick-dates', { dates: ['2026-12-04', '2026-12-05'] });
-    c.socket.emit('pick-dates', { dates: ['2026-12-02', '2026-12-04'] });
+    a.socket.emit('pick-dates', { dates: [D3, D4] });
+    b.socket.emit('pick-dates', { dates: [D4, D5] });
+    c.socket.emit('pick-dates', { dates: [D2, D4] });
     await a.waitFor<unknown>(
       'date-updated',
-      (p) => JSON.stringify(p).split('2026-12-04').length - 1 >= 3,
+      (p) => JSON.stringify(p).split(D4).length - 1 >= 3,
     );
     await allReadyAndAdvance(clients, 'time');
 
@@ -553,7 +560,7 @@ describe('게이트웨이 E2E (socket.io-client 3명)', () => {
       9000,
       since,
     );
-    expect(afterTime.finalState.date).toBe('2026-12-04');
+    expect(afterTime.finalState.date).toBe(D4);
 
     const cands = await addPlacesAndGoVote(clients);
     emitTogether(clients, 'vote-location', () => ({
@@ -589,7 +596,7 @@ describe('게이트웨이 E2E (socket.io-client 3명)', () => {
     const calls = spring.invitationCalls.filter((x) => x.id === invitationId);
     expect(calls).toHaveLength(1);
     expect(calls[0].body).toMatchObject({
-      meetingAt: '2026-12-04T13:00:00+09:00',
+      meetingAt: `${D4}T13:00:00+09:00`,
       location: `place-${users[2]}`,
       restaurant: '망원 돈가스',
     });
@@ -613,23 +620,23 @@ describe('게이트웨이 E2E (socket.io-client 3명)', () => {
     await join(invitationId, 'invitation');
     const [a, b, c] = clients;
     await allReadyAndAdvance(clients, 'date');
-    a.socket.emit('pick-dates', { dates: ['2026-12-03'] });
-    b.socket.emit('pick-dates', { dates: ['2026-12-04'] });
-    c.socket.emit('pick-dates', { dates: ['2026-12-03', '2026-12-04'] });
+    a.socket.emit('pick-dates', { dates: [D3] });
+    b.socket.emit('pick-dates', { dates: [D4] });
+    c.socket.emit('pick-dates', { dates: [D3, D4] });
     await sleep(200);
     const retry = await allReadyExpectRetry(clients, 'date', 'no-common-date');
     expect(retry[0].message).toContain('날짜');
-    b.socket.emit('pick-dates', { dates: ['2026-12-03', '2026-12-04'] });
+    b.socket.emit('pick-dates', { dates: [D3, D4] });
     await sleep(200);
     const since = Date.now();
     await allReadyAndAdvance(clients, 'time');
     const fin = await a.waitFor<{ finalState: Final }>(
       'final-state-response',
-      (p) => p?.finalState?.date === '2026-12-03',
+      (p) => p?.finalState?.date === D3,
       9000,
       since,
     );
-    expect(fin.finalState.date).toBe('2026-12-03');
+    expect(fin.finalState.date).toBe(D3);
   });
 
   it('(g6) D1 회귀: 12–13·17–18 을 고른 사람과 15–16 을 고른 사람의 공통 시간은 없어야 한다', async () => {
@@ -649,7 +656,7 @@ describe('게이트웨이 E2E (socket.io-client 3명)', () => {
     await join(invitationId, 'invitation');
     const [a, b, c] = clients;
     await allReadyAndAdvance(clients, 'date');
-    emitTogether(clients, 'pick-dates', () => ({ dates: ['2026-12-03'] }));
+    emitTogether(clients, 'pick-dates', () => ({ dates: [D3] }));
     await sleep(200);
     await allReadyAndAdvance(clients, 'time');
     a.socket.emit('pick-times', { times: ['12:00–13:00', '17:00–18:00'] });
@@ -742,7 +749,7 @@ describe('게이트웨이 E2E (socket.io-client 3명)', () => {
     since = Date.now();
     a.socket.emit('pick-dates', { dates: [1, 2] });
     await rejected(since);
-    emitTogether(clients, 'pick-dates', () => ({ dates: ['2026-12-03'] }));
+    emitTogether(clients, 'pick-dates', () => ({ dates: [D3] }));
     await sleep(200);
     await allReadyAndAdvance(clients, 'time');
     since = Date.now();
@@ -760,5 +767,76 @@ describe('게이트웨이 E2E (socket.io-client 3명)', () => {
       since,
     );
     expect(fin.finalState.time).toBeDefined();
+  });
+
+  it('(g9) F62: 확정 날짜가 오늘이면 이미 지난 시각은 거절하고 보낸 사람에게만 알린다', async () => {
+    const invitationId = '3';
+    await fetch(
+      `http://127.0.0.1:${port}/api/invitation/${invitationId}/leave`,
+      {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'X-Room-Key': QA_ENV.ROOM_RESULT_KEY,
+        },
+        body: JSON.stringify({ userId: users[0], dissolve: true }),
+      },
+    );
+    expect(await seedInvitation(port, invitationId, users)).toBe(201);
+    await join(invitationId, 'invitation');
+    const [a, b] = clients;
+    await allReadyAndAdvance(clients, 'date');
+    const today = kstDayAfter(0);
+    emitTogether(clients, 'pick-dates', () => ({ dates: [today] }));
+    await sleep(200);
+    await allReadyAndAdvance(clients, 'time');
+    let since = Date.now();
+    // 00:00 칸은 오늘이면 언제 돌려도 이미 지난 칸이다
+    a.socket.emit('pick-times', { times: ['00:00–00:30', '23:30–24:00'] });
+    const rej = await a.waitFor<{
+      reason: string;
+      stage: string;
+      message: string;
+    }>('action-rejected', (p) => p?.reason === 'past-time', 3000, since);
+    expect(rej.stage).toBe('time');
+    expect(rej.message).toContain('지난 시각');
+    // 보낸 사람에게는 지금 집계를 다시 보내 화면을 맞추게 한다. 저장되지 않았으니 a 의 값은 없다
+    const resync = await a.waitFor<{ userId: string; times: string[] }[]>(
+      'time-updated',
+      () => true,
+      3000,
+      since,
+    );
+    expect(JSON.stringify(resync)).not.toContain('00:00–00:30');
+    await sleep(200);
+    expect(
+      b.events.filter(
+        (e) =>
+          e.at >= since &&
+          (e.ev === 'time-updated' || e.ev === 'action-rejected'),
+      ),
+    ).toHaveLength(0);
+    // 내일 날짜였다면 같은 값도 받는다(g4·g6 에서 확인). 오늘 남은 칸만 고르면 받는다
+    since = Date.now();
+    a.socket.emit('pick-times', { times: ['23:30–24:00'] });
+    const nowKst = new Date(Date.now() + 9 * 3600_000);
+    const lateNight =
+      nowKst.getUTCHours() === 23 && nowKst.getUTCMinutes() >= 30;
+    if (lateNight) {
+      await a.waitFor(
+        'action-rejected',
+        (p: { reason?: string }) => p?.reason === 'past-time',
+        3000,
+        since,
+      );
+    } else {
+      const ok = await b.waitFor<unknown>(
+        'time-updated',
+        (p) => JSON.stringify(p).includes('23:30–24:00'),
+        3000,
+        since,
+      );
+      expect(ok).toBeDefined();
+    }
   });
 });
