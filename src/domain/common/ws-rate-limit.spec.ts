@@ -157,6 +157,19 @@ describe('WsRateLimiter', () => {
     expect(s.emit).not.toHaveBeenCalled();
   });
 
+  it('한도를 다 쓴 뒤 누른 준비 버튼도 버리지 않고 조금 늦게 처리한다', () => {
+    const limiter = make();
+    const s = fakeSocket('s1');
+    limiter.attach(s.socket, () => 'time', logger);
+    for (let i = 0; i < 20; i++) s.send('pick-times', { times: [`${i}`] });
+    s.send('ready-state', { isReady: true });
+    expect(s.passed).toHaveLength(20);
+    tick(100);
+    expect(s.passed).toHaveLength(21);
+    expect(s.passed[20]).toEqual(['ready-state', { isReady: true }]);
+    expect(s.emit).not.toHaveBeenCalled();
+  });
+
   it('pick-times 를 기다리는 중 연결이 끊기면 처리하지 않는다', () => {
     const limiter = make({ socket: { capacity: 1, perSecond: 1 } });
     const s = fakeSocket('s1');

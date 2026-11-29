@@ -7,8 +7,9 @@ import type { Socket } from 'socket.io';
  *
  * - 소켓마다 하나, 같은 사용자(탭 여러 개)에 하나. 둘 다 남아 있어야 받는다.
  * - 채팅은 방송이라 사용자 단위로 더 낮게 둔다.
- * - pick-times·pick-dates 는 고른 값 전체를 매번 보낸다. 버리지 않고 마지막 값만 조금 늦게 처리한다.
- *   (시간표를 Shift+방향키로 누르고 있으면 초당 30번 가까이 온다)
+ * - pick-times·pick-dates·ready-state 는 지금 상태 전체를 매번 보낸다. 버리지 않고 마지막 값만 조금 늦게 처리한다.
+ *   (시간표를 Shift+방향키로 누르고 있으면 초당 30번 가까이 온다. 준비 버튼은 화면이 먼저 바뀌므로
+ *   버리면 화면은 '준비'인데 서버는 '준비 안 됨'으로 남는다)
  */
 export interface BucketRule {
   /** 한 번에 보낼 수 있는 개수 */
@@ -37,7 +38,7 @@ export const WS_RATE_LIMIT: WsRateLimitConfig = {
   user: { capacity: 40, perSecond: 20 },
   chat: { capacity: 10, perSecond: 1 },
   chatEvents: ['chat-message'],
-  latestOnlyEvents: ['pick-times', 'pick-dates'],
+  latestOnlyEvents: ['pick-times', 'pick-dates', 'ready-state'],
   noticeIntervalMs: 2_000,
   logIntervalMs: 10_000,
   // 키보드 자동 반복(초당 약 30번)을 10초 눌러도 넘지 않는 값. 초당 40번 넘게 계속 보내야 넘는다
