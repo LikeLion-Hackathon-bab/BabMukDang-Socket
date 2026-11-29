@@ -43,6 +43,24 @@ export const verifyToken = (
   }
 };
 
+// ===== 토큰 만료 =====
+/**
+ * 토큰이 만료되는 시각에 연결을 닫는다. 토큰은 연결할 때만 검사하므로, 닫지 않으면 만료된 뒤에도 채팅·투표가 된다.
+ * 전송 계층을 닫으면 Client 는 다시 연결하다 Unauthorized 를 받고 토큰을 새로 받아 다시 붙는다.
+ * 연결이 먼저 끊기면 타이머를 지운다.
+ */
+export function closeWhenTokenExpires(
+  socket: Socket,
+  exp: number,
+  now: number = Date.now(),
+): void {
+  // setTimeout 은 2^31-1 ms 를 넘기면 바로 실행된다
+  const delay = Math.min(Math.max(exp * 1000 - now, 0), 2 ** 31 - 1);
+  const timer = setTimeout(() => socket.conn.close(), delay);
+  timer.unref?.();
+  socket.conn.once('close', () => clearTimeout(timer));
+}
+
 // ===== 방 입장 검증 =====
 /** 소켓 미들웨어가 쓰는 방 저장소의 일부 */
 export interface RoomAdmission {

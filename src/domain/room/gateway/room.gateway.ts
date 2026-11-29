@@ -10,7 +10,7 @@ import {
   InvitationStage,
   InvitationStageMap,
 } from 'src/domain/common/types/stage';
-import { ReadyStateDto } from '../dto/request.dto';
+import type { ReadyStateDto } from '../dto/request.dto';
 import { FinalState } from '../types/room.type';
 import {
   classifySaveError,
@@ -49,6 +49,18 @@ const SAVE_FAIL_MESSAGE: Record<MeetingSaveFailReason, string> = {
 const DISSOLVED_MESSAGE: Record<string, string> = {
   'participant-left': '함께하던 친구가 나가서 대기실이 닫혔어요.',
   'announcement-canceled': '작성자가 공고를 취소해서 대기실이 닫혔어요.',
+};
+
+/** 표·선택 이벤트를 받는 단계. 다른 단계에서 오면 거절한다 */
+export const STAGE_OF_EVENT: Record<string, string> = {
+  'pick-dates': 'date',
+  'pick-times': 'time',
+  'add-location-candidate': 'location',
+  'remove-location': 'location',
+  'vote-location': 'location-vote',
+  'exclude-menu': 'exclude-menu',
+  'pick-menu': 'menu',
+  'pick-restaurant': 'restaurant',
 };
 
 @Injectable()
@@ -124,6 +136,21 @@ export class RoomHandlers {
    * 거부했으면 true. 보낸 사람이 화면을 서버 상태로 되돌릴 수 있게 현재 단계 상태를 다시 보낸다.
    */
   rejectIfLocked(client: Socket, roomId: string, event?: string): boolean {
+    // 지나간(또는 아직 오지 않은) 단계의 표·선택은 받지 않는다. 받으면 확정된 단계의 표가 바뀌고 방 전체에 방송된다
+    const expected = event ? STAGE_OF_EVENT[event] : undefined;
+    const stage = this.roomService.getStage(roomId);
+    if (expected && stage !== expected) {
+      this.logger.log(
+        `Rejected ${event} from ${client.id} in room ${roomId}: stage is ${stage}`,
+      );
+      client.emit('action-rejected', {
+        reason: 'stale-stage',
+        stage,
+        message: '지금 단계에서는 바꿀 수 없어요.',
+      });
+      this.roomService.getStageState(roomId, client.id);
+      return true;
+    }
     if (!this.roomService.isLocked(roomId)) return false;
     this.logger.log(
       `Rejected ${event ?? 'change'} from ${client.id} in locked room ${roomId}`,

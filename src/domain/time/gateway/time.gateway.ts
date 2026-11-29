@@ -3,6 +3,7 @@ import { WsLogger } from 'src/domain/common/logger/ws-logger.service';
 import { Server, Socket } from 'socket.io';
 import type { UserInfo } from 'src/domain/common/types';
 import { TimeService } from '../services/time.service';
+import type { TimePickDto } from '../dto';
 import {
   hasPastRange,
   PAST_TIME_MESSAGE,
@@ -19,7 +20,7 @@ export class TimeHandlers {
 
   handlePickTimes(
     client: Socket,
-    payload: { times: string[] },
+    payload: TimePickDto,
     roomId: string,
     userInfo: UserInfo,
   ) {

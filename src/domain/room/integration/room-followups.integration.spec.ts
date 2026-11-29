@@ -613,6 +613,36 @@ describe('게이트웨이 응답 범위 (R2-7, R2-8)', () => {
     store.endTransition(ROOM);
     expect(h.rejectIfLocked(c.client, ROOM, 'vote-location')).toBe(false);
   });
+
+  it('지나간 단계의 표는 잠금이 아니어도 거절하고 보낸 사람에게만 알린다', () => {
+    const store = new RoomStoreService(quietLogger as never, serverService);
+    new LocationService(store);
+    const ROOM = 'announcement:102';
+    seedThree(store, ROOM, ['1', '2']);
+    store.setStage(ROOM, 'exclude-menu');
+    const h = new RoomHandlers(quietLogger as never, store, serverService);
+    const { server, sent } = fakeServer();
+    h.handleInitialStateResponse(server);
+    const c = fakeClient('sock-1');
+    expect(h.rejectIfLocked(c.client, ROOM, 'vote-location')).toBe(true);
+    expect(h.rejectIfLocked(c.client, ROOM, 'add-location-candidate')).toBe(
+      true,
+    );
+    expect(c.sent[0]).toEqual({
+      ev: 'action-rejected',
+      payload: {
+        reason: 'stale-stage',
+        stage: 'exclude-menu',
+        message: expect.any(String),
+      },
+    });
+    expect(sent.every((s) => s.to === 'sock-1')).toBe(true);
+    // 지금 단계의 이벤트는 그대로 받는다
+    expect(h.rejectIfLocked(c.client, ROOM, 'exclude-menu')).toBe(false);
+    // 끝난 방에서도 같다
+    store.setStage(ROOM, 'finish');
+    expect(h.rejectIfLocked(c.client, ROOM, 'pick-restaurant')).toBe(true);
+  });
 });
 
 describe('R2-10 presign 본문 userId', () => {

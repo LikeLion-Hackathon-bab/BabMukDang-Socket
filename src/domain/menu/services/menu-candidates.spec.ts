@@ -178,4 +178,23 @@ describe('메뉴 투표 후보: 식사 메뉴와 참여자 취향', () => {
     expect(out).toHaveLength(MENU_BALLOT_SIZE);
     expect(out.map((m) => m.label)).not.toContain('된장찌개');
   });
+  it('재료 정보가 없는 메뉴는 알레르기 등록자가 있는 방에 올리지 않는다(#97)', () => {
+    const unknown = [
+      { code: '99999901', label: '미확인 새우튀김' },
+      { code: '01015003', label: '소고기국밥' },
+    ];
+    const withAllergy = buildMenuBallot(unknown, [], MENU_BALLOT_SIZE, [
+      { allergies: ['90020005'] },
+      { allergies: [] },
+    ]).map((m) => m.label);
+    expect(withAllergy).not.toContain('미확인 새우튀김');
+    expect(withAllergy).toContain('소고기국밥');
+    expect(withAllergy).toHaveLength(MENU_BALLOT_SIZE);
+    // 알레르기 등록자가 없으면 새 메뉴도 올린다
+    const noAllergy = buildMenuBallot(unknown, [], MENU_BALLOT_SIZE, [
+      { allergies: [] },
+      { likes: ['90010001'] },
+    ]).map((m) => m.label);
+    expect(noAllergy).toContain('미확인 새우튀김');
+  });
 });

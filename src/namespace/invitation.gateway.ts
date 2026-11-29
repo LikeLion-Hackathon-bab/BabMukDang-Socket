@@ -5,11 +5,17 @@ import {
   WebSocketServer,
   WebSocketGateway,
 } from '@nestjs/websockets';
-import { Inject } from '@nestjs/common';
+import { Inject, UseInterceptors } from '@nestjs/common';
 import { Socket, Server } from 'socket.io';
 import { JwtService } from '@nestjs/jwt';
-import { admitToRoom, verifyToken, getWsCtx } from './utils';
+import {
+  admitToRoom,
+  closeWhenTokenExpires,
+  verifyToken,
+  getWsCtx,
+} from './utils';
 import { WsLogger } from 'src/domain/common/logger/ws-logger.service';
+import { WsErrorInterceptor } from 'src/domain/common/ws-error.interceptor';
 import { RoomStoreService } from 'src/domain/room';
 import { INVITATION_ROOM_STORE } from './invitation.handlers';
 import { ChatHandlers } from 'src/domain/chat';
@@ -28,10 +34,15 @@ import {
 import { WsRoom, WsUser } from 'src/domain/common/websoket.decorator';
 import type { UserInfo } from 'src/domain/common/types';
 import type { ChatSendRequestDto } from 'src/domain/chat/dto';
-import { MenuActionDto } from 'src/domain/menu/dto';
-import { ExcludeMenuDto } from 'src/domain/exclude-menu/dto';
-import { RestaurantActionDto } from 'src/domain/restaurant/dto';
-import { LocationCandidateDto, CandidateIdDto } from 'src/domain/location/dto';
+import type { MenuActionDto } from 'src/domain/menu/dto';
+import type { ExcludeMenuDto } from 'src/domain/exclude-menu/dto';
+import type { RestaurantActionDto } from 'src/domain/restaurant/dto';
+import type {
+  AddLocationCandidateDto,
+  CandidateIdDto,
+} from 'src/domain/location/dto';
+import type { DatePickDto } from 'src/domain/date/dto';
+import type { TimePickDto } from 'src/domain/time/dto';
 
 import {
   rejectInvalid,
@@ -45,6 +56,7 @@ import {
 } from 'src/domain/common/ws-payload';
 import { socketAllowRequest, socketCorsOrigin } from 'src/cors-origins';
 import { WS_MAX_BUFFER } from 'src/domain/common/ws-payload';
+import { WsRateLimiter } from 'src/domain/common/ws-rate-limit';
 
 @WebSocketGateway({
   namespace: '/invitation',
@@ -56,6 +68,8 @@ import { WS_MAX_BUFFER } from 'src/domain/common/ws-payload';
   // 메시지 하나의 크기 제한. 기본 1MB 면 큰 메시지 몇 개로 서버 메모리를 크게 잡을 수 있다
   maxHttpBufferSize: WS_MAX_BUFFER,
 })
+// 전역 APP_INTERCEPTOR 는 게이트웨이에 걸리지 않는다. 처리 중 오류를 action-rejected(server-error)로 보낸다
+@UseInterceptors(WsErrorInterceptor)
 export class InvitationGateway
   implements
     OnGatewayInit,
@@ -75,6 +89,7 @@ export class InvitationGateway
     private readonly room: RoomHandlers,
     private readonly date: DateHandlers,
     private readonly time: TimeHandlers,
+    private readonly rateLimiter: WsRateLimiter,
   ) {
     this.roomService.isInvitation = true;
   }
@@ -108,6 +123,7 @@ export class InvitationGateway
         if (!token) return next(new Error('Unauthorized: token missing'));
 
         const userInfo = verifyToken(token, this.jwtService);
+        closeWhenTokenExpires(socket, userInfo.exp);
         // 2) roomId 확보 (없으면 참여 중인 방을 자동 탐색)
         let rawRoomId = socket.handshake.query.roomId as string | undefined;
 
@@ -158,6 +174,12 @@ export class InvitationGateway
         // 아무도 안 보는 방을 정리할 때 쓴다(cleanupInactiveRooms)
         this.roomService.noteConnected(roomId);
         (client.data as { counted?: boolean }).counted = true;
+        // 채팅·투표를 끝없이 보내지 못하게 한다. 넘치면 보낸 사람에게 action-rejected(rate-limited)
+        this.rateLimiter.attach(
+          client,
+          () => this.roomService.getStage(roomId),
+          this.logger,
+        );
         // 채팅 메시지 전송
         const chatMessages = this.roomService.getChatMessages(roomId);
         client.emit('chat-messages', chatMessages);
@@ -263,7 +285,7 @@ export class InvitationGateway
   @SubscribeMessage('pick-dates')
   onPickDates(
     @ConnectedSocket() client: Socket,
-    @MessageBody() payload: { dates: string[] },
+    @MessageBody() payload: DatePickDto,
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
@@ -277,7 +299,7 @@ export class InvitationGateway
   @SubscribeMessage('pick-times')
   onPickTimes(
     @ConnectedSocket() client: Socket,
-    @MessageBody() payload: { times: string[] },
+    @MessageBody() payload: TimePickDto,
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
@@ -302,7 +324,7 @@ export class InvitationGateway
   @SubscribeMessage('add-location-candidate')
   onAddLocationCandidate(
     @ConnectedSocket() client: Socket,
-    @MessageBody() payload: LocationCandidateDto,
+    @MessageBody() payload: AddLocationCandidateDto,
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
@@ -422,23 +444,6 @@ export class InvitationGateway
     );
   }
 
-  // @SubscribeMessage('sort-restaurants')
-  // onSortRestaurants(
-  //   @ConnectedSocket() client: Socket,
-  //   @MessageBody() payload: { sortBy: string },
-  //   @WsRoom() roomId: string,
-  // ) {
-  //   return this.restaurant.handleSortRestaurants(client, payload, roomId);
-  // }
-
-  // @SubscribeMessage('filter-restaurants')
-  // onFilterRestaurants(
-  //   @ConnectedSocket() client: Socket,
-  //   @MessageBody() payload: { categories: string[]; priceLevels: string[] },
-  //   @WsRoom() roomId: string,
-  // ) {
-  //   return this.restaurant.handleFilterRestaurants(client, payload, roomId);
-  // }
   /** 모양이 틀린 입력은 처리하지 않고 보낸 사람에게만 거부를 알린다(보안 검토 소켓 입력 검사) */
   private rejectIfInvalid(
     client: Socket,

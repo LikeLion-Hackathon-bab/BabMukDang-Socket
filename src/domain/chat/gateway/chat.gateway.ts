@@ -1,6 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { ChatMessageDto } from 'src/domain/chat';
-import type { ChatSendRequestDto } from 'src/domain/chat';
+import type { ChatMessageDto, ChatSendRequestDto } from '../dto';
 import type { UserInfo } from 'src/domain/common/types';
 import { WsLogger } from 'src/domain/common/logger/ws-logger.service';
 import { RoomStoreService } from 'src/domain/room/services/room.service';

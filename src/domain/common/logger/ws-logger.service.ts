@@ -1,10 +1,17 @@
 import { Injectable, LoggerService, Logger } from '@nestjs/common';
-import { WsContextStore } from './ws-context.store';
 
-function prefix(ctx?: ReturnType<WsContextStore['get']>) {
-  if (!ctx) {
-    return '';
-  }
+/** bind() 로 로그 앞에 붙이는 소켓 정보 */
+export type WsCtx = {
+  ns?: string;
+  event?: string;
+  sid?: string;
+  roomId?: string;
+  userId?: string;
+  gateway?: string;
+  handler?: string;
+};
+
+function prefix(ctx: WsCtx) {
   const parts = [
     ctx.ns && `ns:${ctx.ns}`,
     ctx.event && `evt:${ctx.event}`,
@@ -18,26 +25,25 @@ function prefix(ctx?: ReturnType<WsContextStore['get']>) {
 @Injectable()
 export class WsLogger implements LoggerService {
   private base = new Logger('WS');
-  constructor(private readonly store: WsContextStore) {}
 
   log(message: any) {
-    this.base.log(`${prefix(this.store.get())}${message}`);
+    this.base.log(`${message}`);
   }
   error(message: any, trace?: string) {
-    this.base.error(`${prefix(this.store.get())}${message}`, trace);
+    this.base.error(`${message}`, trace);
   }
   warn(message: any) {
-    this.base.warn(`${prefix(this.store.get())}${message}`);
+    this.base.warn(`${message}`);
   }
   debug(message: any) {
-    this.base.debug(`${prefix(this.store.get())}${message}`);
+    this.base.debug(`${message}`);
   }
   verbose(message: any) {
-    this.base.verbose(`${prefix(this.store.get())}${message}`);
+    this.base.verbose(`${message}`);
   }
 
   // 필요 시 가져다 쓸 수 있는 헬퍼 (컨텍스트 없는 곳에서 바인딩)
-  bind(bindCtx: Parameters<WsContextStore['run']>[0]) {
+  bind(bindCtx: WsCtx) {
     return {
       log: (m: any) => this.base.log(`${prefix(bindCtx)}${m}`),
       warn: (m: any) => this.base.warn(`${prefix(bindCtx)}${m}`),

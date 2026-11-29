@@ -1,28 +1,6 @@
-import { IsArray, IsNotEmpty, IsNumber, IsString } from 'class-validator';
+// 화면이 보내는 값의 모양. 실제 검사는 src/domain/common/ws-payload.ts 가 한다
 
-export class MenuActionDto {
-  @IsString()
-  @IsNotEmpty()
+/** pick-menu. 화면은 메뉴 이름(label)을 menuId 로 보낸다 */
+export interface MenuActionDto {
   menuId: string;
-}
-
-export class MenuPickDto extends MenuActionDto {}
-export class MenuUnpickDto extends MenuActionDto {}
-
-export class MenuRecommendationAIRequestDto {
-  @IsString()
-  @IsNotEmpty()
-  group_id: string;
-
-  @IsArray()
-  @IsNotEmpty()
-  user_ids: string[];
-
-  @IsNumber()
-  @IsNotEmpty()
-  exclude_days: number;
-
-  @IsNumber()
-  @IsNotEmpty()
-  top_k: number;
 }

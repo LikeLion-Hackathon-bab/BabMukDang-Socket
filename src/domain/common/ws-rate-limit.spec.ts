@@ -1,0 +1,206 @@
+import type { Socket } from 'socket.io';
+import {
+  RATE_LIMITED_MESSAGE,
+  TokenBucket,
+  WS_RATE_LIMIT,
+  WsRateLimiter,
+  type WsRateLimitConfig,
+} from './ws-rate-limit';
+
+type Mw = (packet: unknown[], next: (err?: Error) => void) => void;
+
+/** socket.use·on·emit·disconnect 만 흉내 낸다 */
+function fakeSocket(id: string, userId = 'u1') {
+  const mws: Mw[] = [];
+  const handlers: Record<string, () => void> = {};
+  const emit = jest.fn();
+  const disconnect = jest.fn(() => handlers.disconnect?.());
+  const socket = {
+    id,
+    data: { userId },
+    use: (fn: Mw) => mws.push(fn),
+    on: (ev: string, fn: () => void) => (handlers[ev] = fn),
+    emit,
+    disconnect,
+  };
+  const passed: unknown[][] = [];
+  /** 이벤트 하나를 보낸다. 미들웨어가 next() 를 부르면 passed 에 남는다 */
+  const send = (event: string, payload: unknown = {}) => {
+    const packet = [event, payload];
+    mws[0](packet, (err) => {
+      if (!err) passed.push(packet);
+    });
+  };
+  return {
+    socket: socket as unknown as Socket,
+    emit,
+    disconnect,
+    send,
+    passed,
+  };
+}
+
+describe('TokenBucket', () => {
+  it('가득 찬 채로 시작하고 초당 perSecond 개씩 다시 찬다', () => {
+    const b = new TokenBucket({ capacity: 2, perSecond: 10 }, 0);
+    expect(b.waitMs(0)).toBe(0);
+    b.take();
+    b.take();
+    expect(b.waitMs(0)).toBe(100);
+    expect(b.waitMs(50)).toBe(50);
+    expect(b.waitMs(100)).toBe(0);
+  });
+});
+
+describe('WsRateLimiter', () => {
+  // 가짜 타이머가 Date.now 도 함께 움직인다
+  const clock = () => Date.now();
+  const tick = (ms: number) => jest.advanceTimersByTime(ms);
+  const logger = { warn: jest.fn() };
+  const make = (cfg: Partial<WsRateLimitConfig> = {}) =>
+    new WsRateLimiter({ ...WS_RATE_LIMIT, ...cfg }, clock);
+
+  beforeEach(() => {
+    jest.useFakeTimers({ now: 1_000_000 });
+    logger.warn.mockClear();
+  });
+  afterEach(() => jest.useRealTimers());
+
+  it('한 번에 20개까지 받고 나머지는 버리며 action-rejected 를 한 번만 보낸다', () => {
+    const limiter = make();
+    const s = fakeSocket('s1');
+    limiter.attach(s.socket, () => 'location-vote', logger);
+    for (let i = 0; i < 30; i++) s.send('vote-location', { candidateId: 'c' });
+    expect(s.passed).toHaveLength(20);
+    expect(s.emit).toHaveBeenCalledTimes(1);
+    expect(s.emit).toHaveBeenCalledWith('action-rejected', {
+      reason: 'rate-limited',
+      event: 'vote-location',
+      stage: 'location-vote',
+      message: RATE_LIMITED_MESSAGE,
+    });
+    // warn 은 처음 한 번만(10초에 한 번)
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(s.disconnect).not.toHaveBeenCalled();
+  });
+
+  it('1초 지나면 10개를 더 받는다', () => {
+    const limiter = make();
+    const s = fakeSocket('s1');
+    limiter.attach(s.socket, () => 'menu', logger);
+    for (let i = 0; i < 20; i++) s.send('pick-menu');
+    tick(1000);
+    for (let i = 0; i < 15; i++) s.send('pick-menu');
+    expect(s.passed).toHaveLength(30);
+  });
+
+  it('사람이 누르는 속도(초당 5번)는 오래 보내도 막지 않는다', () => {
+    const limiter = make();
+    const s = fakeSocket('s1');
+    limiter.attach(s.socket, () => 'menu', logger);
+    for (let i = 0; i < 300; i++) {
+      s.send('pick-menu');
+      tick(200);
+    }
+    expect(s.passed).toHaveLength(300);
+    expect(s.emit).not.toHaveBeenCalled();
+  });
+
+  it('채팅은 사용자마다 한 번에 10개, 그 뒤 초당 1개', () => {
+    const limiter = make();
+    const s = fakeSocket('s1');
+    limiter.attach(s.socket, () => 'waiting', logger);
+    for (let i = 0; i < 15; i++) s.send('chat-message', { text: 'ㅋ' });
+    expect(s.passed).toHaveLength(10);
+    tick(1000);
+    s.send('chat-message', { text: 'ㅋ' });
+    s.send('chat-message', { text: 'ㅋ' });
+    expect(s.passed).toHaveLength(11);
+    // 채팅이 막혀도 다른 이벤트는 받는다
+    s.send('ready-state', { isReady: true });
+    expect(s.passed).toHaveLength(12);
+  });
+
+  it('같은 사용자의 탭 두 개는 채팅 버킷을 함께 쓴다', () => {
+    const limiter = make();
+    const a = fakeSocket('a', 'u1');
+    const b = fakeSocket('b', 'u1');
+    limiter.attach(a.socket, () => 'waiting', logger);
+    limiter.attach(b.socket, () => 'waiting', logger);
+    for (let i = 0; i < 6; i++) a.send('chat-message', { text: 'a' });
+    for (let i = 0; i < 6; i++) b.send('chat-message', { text: 'b' });
+    expect(a.passed.length + b.passed.length).toBe(10);
+  });
+
+  it('다른 사용자는 서로 영향이 없다', () => {
+    const limiter = make();
+    const a = fakeSocket('a', 'u1');
+    const b = fakeSocket('b', 'u2');
+    limiter.attach(a.socket, () => 'waiting', logger);
+    limiter.attach(b.socket, () => 'waiting', logger);
+    for (let i = 0; i < 30; i++) a.send('pick-menu');
+    for (let i = 0; i < 30; i++) b.send('pick-menu');
+    expect(a.passed).toHaveLength(20);
+    expect(b.passed).toHaveLength(20);
+  });
+
+  it('pick-times 는 버리지 않고 마지막 값만 늦게 처리한다', () => {
+    const limiter = make();
+    const s = fakeSocket('s1');
+    limiter.attach(s.socket, () => 'time', logger);
+    for (let i = 0; i < 25; i++) s.send('pick-times', { times: [`${i}`] });
+    // 20개는 바로, 21–24번째는 더 새 값에 밀려 버려지고 25번째만 기다린다
+    expect(s.passed).toHaveLength(20);
+    tick(100);
+    expect(s.passed).toHaveLength(21);
+    expect(s.passed[20]).toEqual(['pick-times', { times: ['24'] }]);
+    expect(s.emit).not.toHaveBeenCalled();
+  });
+
+  it('한도를 다 쓴 뒤 누른 준비 버튼도 버리지 않고 조금 늦게 처리한다', () => {
+    const limiter = make();
+    const s = fakeSocket('s1');
+    limiter.attach(s.socket, () => 'time', logger);
+    for (let i = 0; i < 20; i++) s.send('pick-times', { times: [`${i}`] });
+    s.send('ready-state', { isReady: true });
+    expect(s.passed).toHaveLength(20);
+    tick(100);
+    expect(s.passed).toHaveLength(21);
+    expect(s.passed[20]).toEqual(['ready-state', { isReady: true }]);
+    expect(s.emit).not.toHaveBeenCalled();
+  });
+
+  it('pick-times 를 기다리는 중 연결이 끊기면 처리하지 않는다', () => {
+    const limiter = make({ socket: { capacity: 1, perSecond: 1 } });
+    const s = fakeSocket('s1');
+    limiter.attach(s.socket, () => 'time', logger);
+    s.send('pick-times', { times: ['a'] });
+    s.send('pick-times', { times: ['b'] });
+    s.disconnect();
+    tick(2000);
+    expect(s.passed).toHaveLength(1);
+  });
+
+  it('10초 안에 300개 넘게 버려지면 연결을 끊는다', () => {
+    const limiter = make();
+    const s = fakeSocket('s1');
+    limiter.attach(s.socket, () => 'menu', logger);
+    for (let i = 0; i < 20 + 300; i++) s.send('pick-menu');
+    expect(s.disconnect).not.toHaveBeenCalled();
+    s.send('pick-menu');
+    expect(s.disconnect).toHaveBeenCalledWith(true);
+  });
+
+  it('안 쓰는 사용자 버킷은 1분 뒤 지운다', () => {
+    const limiter = make();
+    const a = fakeSocket('a', 'u1');
+    limiter.attach(a.socket, () => 'menu', logger);
+    a.send('pick-menu');
+    expect(limiter.trackedUsers).toBe(1);
+    tick(61_000);
+    const b = fakeSocket('b', 'u2');
+    limiter.attach(b.socket, () => 'menu', logger);
+    b.send('pick-menu');
+    expect(limiter.trackedUsers).toBe(1);
+  });
+});
