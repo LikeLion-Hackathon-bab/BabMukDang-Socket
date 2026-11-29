@@ -577,6 +577,7 @@ export class RoomStoreService
     if (!room) return;
     room.stageSeq = (room.stageSeq ?? 0) + 1;
     room.extended = false;
+    room.timerSettled = false;
     this.clearStageTimer(roomId);
     room.deadlineAt = undefined;
     if (this.isTimedStage(room.stage)) {
@@ -595,10 +596,30 @@ export class RoomStoreService
     this.markDirty(roomId);
   }
 
+  /** 마지막 확인 단계에서 마감됐다. 타이머를 멈추고, 다시 들어와도 새로 걸지 않는다 */
+  settleStageTimer(roomId: Id): void {
+    const room = this.rooms.get(roomId);
+    this.pauseStageTimer(roomId);
+    if (!room) return;
+    room.timerSettled = true;
+    this.markDirty(roomId);
+  }
+
+  /**
+   * 마감이 됐는데 모두 준비해 넘어가는 중(잠금)이라 처리하지 못했다. 잠시 뒤 다시 본다.
+   * 준비가 풀려 카운트다운이 취소되면 그때 마감을 처리하고, 단계가 넘어갔으면 아무것도 하지 않는다.
+   */
+  recheckDeadlineSoon(roomId: Id, ms = 1000): void {
+    const room = this.rooms.get(roomId);
+    if (!room || room.deadlineAt === undefined) return;
+    this.scheduleStageTimer(room, ms);
+  }
+
   /** 멈춘 타이머를 다시 건다(누가 다시 들어왔을 때). 새로 걸었으면 true */
   resumeStageTimer(roomId: Id): boolean {
     const room = this.rooms.get(roomId);
-    if (!room || room.deadlineAt !== undefined) return false;
+    if (!room || room.deadlineAt !== undefined || room.timerSettled)
+      return false;
     if (!this.isTimedStage(room.stage) || this.isLocked(roomId)) return false;
     room.deadlineAt = Date.now() + this.stageTimerMs;
     this.scheduleStageTimer(room, this.stageTimerMs);

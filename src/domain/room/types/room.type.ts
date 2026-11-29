@@ -58,6 +58,8 @@ export interface RoomStore {
   deadlineAt?: number;
   /** 지금 단계에서 연장을 이미 썼는지 */
   extended?: boolean;
+  /** 마지막 확인 단계에서 마감돼 타이머를 멈춤. 다시 들어와도 새로 걸지 않는다 */
+  timerSettled?: boolean;
 }
 
 export interface ExtendedParticipant extends Participant {
