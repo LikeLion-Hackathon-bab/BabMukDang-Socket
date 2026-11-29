@@ -10,14 +10,17 @@ export const WS_LIMITS = {
   /** 30분 칸 하루치(48칸)보다 많은 구간은 나올 수 없다 */
   maxTimeRanges: 48,
   maxTimeLength: 20,
-  /** 달력 두 달치 */
-  maxDates: 62,
+  /** 달력에 고를 수 있는 개수 상한이 없어 1년치로 둔다 */
+  maxDates: 366,
   maxDateLength: 32,
   maxChatLength: 500,
   maxIdLength: 128,
   maxLabelLength: 100,
   maxAddressLength: 255,
 } as const;
+
+/** 소켓 메시지 하나의 최대 크기(바이트). socket.io 기본값은 1MB */
+export const WS_MAX_BUFFER = 64 * 1024;
 
 const isShortString = (v: unknown, max: number): v is string =>
   typeof v === 'string' && v.length > 0 && v.length <= max;

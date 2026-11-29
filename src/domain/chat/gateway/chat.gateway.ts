@@ -33,6 +33,9 @@ export class ChatHandlers {
     this.roomService.addChatMessage(roomId, chatMessage);
     client.to(roomId).emit('chat-message', chatMessage);
 
-    this.logger.log(`Chat message from ${userInfo.username}: ${text}`);
+    // 채팅 내용은 로그에 남기지 않는다(개인정보). 길이만 남긴다
+    this.logger.log(
+      `Chat message from ${userInfo.userId} (${text?.length ?? 0} chars)`,
+    );
   }
 }
