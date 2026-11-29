@@ -34,6 +34,14 @@ import {
   serializeRoom,
 } from '../persistence/room-snapshot.codec';
 /** 초대 시드의 참가자 이름. Spring 은 userName 으로 보낸다(예전 형식 username 도 받는다) */
+/** 재조율로 돌아갈 수 있는 단계 */
+export const RECOORDINATE_TARGETS: readonly string[] = [
+  'date',
+  'location-vote',
+  'exclude-menu',
+  'menu',
+];
+
 /** 환경 변수의 초. 숫자가 아니거나 음수면 기본값 */
 function envSeconds(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -118,6 +126,10 @@ export class RoomStoreService
   stageExtendMs = envSeconds('ROOM_STAGE_EXTEND_SECONDS', 60) * 1000;
   /** 재시작으로 되살린 방의 마감이 이보다 가까우면 이만큼으로 늘린다(들어와서 볼 시간) */
   stageRestoreGraceMs = 30_000;
+  /** 재조율(앞 단계로 돌아가기)은 방마다 이 횟수까지 */
+  recoordinateMax = envSeconds('ROOM_RECOORDINATE_MAX', 3);
+  /** 한 사람이 쓸 수 있는 다시 고르기 횟수. 한 사람이 방 한도를 혼자 다 쓰지 못하게 한다 */
+  recoordinatePerUser = envSeconds('ROOM_RECOORDINATE_PER_USER', 1);
   /** 방별 마감 타이머 핸들(메모리만) */
   private readonly stageTimers = new Map<Id, NodeJS.Timeout>();
 
@@ -560,6 +572,96 @@ export class RoomStoreService
     this.bump(room);
     this.logger.log(`Room ${roomId} stage changed to ${stage}`);
     return true;
+  }
+
+  // ===== 재조율 =====
+  /**
+   * 확정 전에 앞 단계 하나로 돌아간다. 그 단계와 그 단계에 기대는 뒤 단계의 선택·확정값만 지운다.
+   * - 날짜: 날짜 선택, 시간 선택·확정 (시간은 날짜에 기댄다)
+   * - 장소 투표: 장소 표·확정, 식당 후보·선택 (식당은 장소 근처에서 찾는다)
+   * - 메뉴 제외: 제외·확정, 메뉴판·표, 식당
+   * - 메뉴: 메뉴 표·확정, 식당
+   * 장소 후보처럼 다시 쓸 수 있는 것은 남긴다. 모두의 준비는 풀린다(이전 동의 무효).
+   * order 는 그 방 종류의 단계 순서(AnnouncementStageMap 등)다.
+   */
+  recoordinate(
+    roomId: Id,
+    target: string,
+    order: Record<string, number>,
+    userId?: Id,
+  ):
+    | 'ok'
+    | 'no-room'
+    | 'invalid'
+    | 'not-before'
+    | 'locked'
+    | 'limit'
+    | 'user-limit' {
+    const room = this.rooms.get(roomId);
+    if (!room) return 'no-room';
+    if (!RECOORDINATE_TARGETS.includes(target) || !(target in order))
+      return 'invalid';
+    const current = order[room.stage];
+    if (
+      room.stage === 'finish' ||
+      room.stage === 'waiting' ||
+      current === undefined ||
+      current <= order[target]
+    )
+      return 'not-before';
+    if (this.isLocked(roomId)) return 'locked';
+    if ((room.recoordinations ?? 0) >= this.recoordinateMax) return 'limit';
+    const byUser = room.recoordinatedBy ?? {};
+    if (
+      userId !== undefined &&
+      (byUser[String(userId)] ?? 0) >= this.recoordinatePerUser
+    )
+      return 'user-limit';
+
+    const f = room.final;
+    const clearRestaurant = () => {
+      room.restaurant = undefined;
+      f.restaurant = undefined;
+    };
+    const clearMenu = () => {
+      room.menu = undefined;
+      f.menu = undefined;
+    };
+    switch (target) {
+      case 'date':
+        room.date?.pickedByUser.clear();
+        room.time = undefined;
+        f.date = '';
+        f.time = '';
+        break;
+      case 'location-vote':
+        room.location?.votes.forEach((set) => set.clear());
+        f.location = undefined;
+        clearRestaurant();
+        break;
+      case 'exclude-menu':
+        room.excludeMenu?.userExclusions.clear();
+        f.excludeMenu = undefined;
+        clearMenu();
+        clearRestaurant();
+        break;
+      case 'menu':
+        room.menu?.menuPerUserSelections.forEach((set) => set.clear());
+        f.menu = undefined;
+        clearRestaurant();
+        break;
+    }
+    room.stage = target as AnnouncementStage | InvitationStage;
+    room.recoordinations = (room.recoordinations ?? 0) + 1;
+    if (userId !== undefined)
+      room.recoordinatedBy = {
+        ...byUser,
+        [String(userId)]: (byUser[String(userId)] ?? 0) + 1,
+      };
+    for (const p of room.participants.values()) p.ready = false;
+    this.bump(room);
+    this.logger.log(`Room ${roomId} recoordinated back to ${target}`);
+    return 'ok';
   }
 
   // ===== 단계 마감 타이머 =====
