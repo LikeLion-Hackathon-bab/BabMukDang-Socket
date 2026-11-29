@@ -18,6 +18,7 @@ import {
   seedAnnouncement,
   sleep,
 } from './harness';
+import { WS_RATE_LIMIT, WsRateLimiter } from 'src/domain/common/ws-rate-limit';
 
 jest.setTimeout(60_000);
 
@@ -225,7 +226,20 @@ describe('방 상태: 재시작·재연결·동시성', () => {
   it('(b1) 3명이 동시에 채팅 N개 → 각자 정확히 한 번 수신, 기록 보존', async () => {
     const N = 30;
     const roomId = `${Date.now() % 100000}3`;
-    const booted = await bootApp(0, snapshotOverride());
+    // 동시성만 본다. 한 번에 30개는 채팅 속도 제한(10개)에 걸리므로 이 시험에서만 넓힌다
+    const wide = { capacity: 1000, perSecond: 1000 };
+    const unlimited = new WsRateLimiter({
+      ...WS_RATE_LIMIT,
+      socket: wide,
+      user: wide,
+      chat: wide,
+    });
+    const snapshot = snapshotOverride();
+    const booted = await bootApp(0, (b) =>
+      (snapshot ? snapshot(b) : b)
+        .overrideProvider(WsRateLimiter)
+        .useValue(unlimited),
+    );
     app = booted.app;
     expect(await seedAnnouncement(booted.port, roomId, users)).toBe(201);
     clients = users.map((u) => connectUser(booted.port, u, roomId));
