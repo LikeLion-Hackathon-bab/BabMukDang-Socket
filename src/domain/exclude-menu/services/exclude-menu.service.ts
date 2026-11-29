@@ -269,6 +269,7 @@ export class ExcludeMenuService extends BaseService<ExcludeMenuStore> {
     } else {
       userExclusions.set(itemId.code, itemId);
     }
+    this.bumpVersion(roomId);
 
     this.logger.log(
       `Added exclusion for user ${userId} in room ${roomId}: ${itemId.label}`,
@@ -286,6 +287,7 @@ export class ExcludeMenuService extends BaseService<ExcludeMenuStore> {
   ): boolean {
     const userExclusions = this.getUserExclusions(roomId, userId);
     userExclusions.delete(exclusion.code);
+    this.bumpVersion(roomId);
 
     this.logger.log(
       `Removed exclusion for user ${userId} in room ${roomId}: ${exclusion.label}`,
