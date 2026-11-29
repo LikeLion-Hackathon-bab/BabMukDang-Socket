@@ -33,6 +33,16 @@ import { ExcludeMenuDto } from 'src/domain/exclude-menu/dto';
 import { RestaurantActionDto } from 'src/domain/restaurant/dto';
 import { LocationCandidateDto, CandidateIdDto } from 'src/domain/location/dto';
 
+import {
+  rejectInvalid,
+  validBoolean,
+  validChatText,
+  validDates,
+  validId,
+  validLocation,
+  validMenuItem,
+  validTimes,
+} from 'src/domain/common/ws-payload';
 import { socketAllowRequest, socketCorsOrigin } from 'src/cors-origins';
 
 @WebSocketGateway({
@@ -234,6 +244,14 @@ export class InvitationGateway
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
+    if (
+      this.rejectIfInvalid(
+        client,
+        roomId,
+        validBoolean(payload, 'isReady') === null,
+      )
+    )
+      return;
     return this.room.handleReadyState(client, payload, roomId, userInfo);
   }
 
@@ -246,6 +264,8 @@ export class InvitationGateway
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
+    if (this.rejectIfInvalid(client, roomId, validDates(payload) === null))
+      return;
     if (this.room.rejectIfLocked(client, roomId, 'pick-dates')) return;
     this.date.handlePickDates(client, payload, roomId, userInfo);
   }
@@ -258,6 +278,8 @@ export class InvitationGateway
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
+    if (this.rejectIfInvalid(client, roomId, validTimes(payload) === null))
+      return;
     if (this.room.rejectIfLocked(client, roomId, 'pick-times')) return;
     this.time.handlePickTimes(client, payload, roomId, userInfo);
   }
@@ -268,6 +290,8 @@ export class InvitationGateway
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
+    if (this.rejectIfInvalid(client, roomId, validChatText(payload) === null))
+      return;
     return this.chat.handleChatMessage(client, payload, roomId, userInfo);
   }
 
@@ -279,6 +303,8 @@ export class InvitationGateway
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
+    if (this.rejectIfInvalid(client, roomId, validLocation(payload) === null))
+      return;
     if (this.room.rejectIfLocked(client, roomId, 'add-location-candidate'))
       return;
     return this.location.handleAddLocationCandidate(
@@ -295,6 +321,14 @@ export class InvitationGateway
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
+    if (
+      this.rejectIfInvalid(
+        client,
+        roomId,
+        validId(payload, 'candidateId') === null,
+      )
+    )
+      return;
     if (this.room.rejectIfLocked(client, roomId, 'remove-location')) return;
     return this.location.handleRemoveLocationCandidate(
       client,
@@ -313,6 +347,14 @@ export class InvitationGateway
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
+    if (
+      this.rejectIfInvalid(
+        client,
+        roomId,
+        validId(payload, 'candidateId') === null,
+      )
+    )
+      return;
     if (this.room.rejectIfLocked(client, roomId, 'vote-location')) return;
     return this.location.handleVoteLocation(client, payload, roomId, userInfo);
   }
@@ -325,6 +367,8 @@ export class InvitationGateway
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
+    if (this.rejectIfInvalid(client, roomId, validMenuItem(payload) === null))
+      return;
     if (this.room.rejectIfLocked(client, roomId, 'exclude-menu')) return;
     return this.excludeMenu.handleExcludeMenu(
       client,
@@ -342,6 +386,10 @@ export class InvitationGateway
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
+    if (
+      this.rejectIfInvalid(client, roomId, validId(payload, 'menuId') === null)
+    )
+      return;
     if (this.room.rejectIfLocked(client, roomId, 'pick-menu')) return;
     return this.menu.handlePickMenu(client, payload, roomId, userInfo);
   }
@@ -354,6 +402,14 @@ export class InvitationGateway
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
+    if (
+      this.rejectIfInvalid(
+        client,
+        roomId,
+        validId(payload, 'restaurantId') === null,
+      )
+    )
+      return;
     if (this.room.rejectIfLocked(client, roomId, 'pick-restaurant')) return;
     return this.restaurant.handlePickRestaurant(
       client,
@@ -380,4 +436,14 @@ export class InvitationGateway
   // ) {
   //   return this.restaurant.handleFilterRestaurants(client, payload, roomId);
   // }
+  /** 모양이 틀린 입력은 처리하지 않고 보낸 사람에게만 거부를 알린다(보안 검토 소켓 입력 검사) */
+  private rejectIfInvalid(
+    client: Socket,
+    roomId: string,
+    invalid: boolean,
+  ): boolean {
+    if (!invalid) return false;
+    rejectInvalid(client, this.roomService.getStage(roomId));
+    return true;
+  }
 }
