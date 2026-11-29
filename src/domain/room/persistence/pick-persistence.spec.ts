@@ -90,6 +90,7 @@ describe('선택 상태 저장(#75)', () => {
       menuPerUserSelections: new Map(),
       maxMenusPerUser: 3,
     } as never;
+    await settle(snap);
     svc.selectMenu(ROOM, 'u1', '초밥');
     svc.selectMenu(ROOM, 'u2', '초밥');
     await flush();
