@@ -9,11 +9,13 @@ import { Inject, UseInterceptors } from '@nestjs/common';
 import { Socket, Server } from 'socket.io';
 import { JwtService } from '@nestjs/jwt';
 import {
-  admitToRoom,
+  admitActiveMember,
   closeWhenTokenExpires,
   verifyToken,
   getWsCtx,
+  watchMemberStatus,
 } from './utils';
+import { MemberStatusChecker } from 'src/domain/common/member-status';
 import { WsLogger } from 'src/domain/common/logger/ws-logger.service';
 import { WsErrorInterceptor } from 'src/domain/common/ws-error.interceptor';
 import { RoomStoreService } from 'src/domain/room';
@@ -82,6 +84,7 @@ export class AnnouncementGateway
     private readonly excludeMenu: ExcludeMenuHandlers,
     private readonly room: RoomHandlers,
     private readonly rateLimiter: WsRateLimiter,
+    private readonly memberStatus: MemberStatusChecker,
   ) {
     this.roomService.isInvitation = false;
   }
@@ -141,7 +144,16 @@ export class AnnouncementGateway
         const roomId = `announcement:${rawRoomId}`;
 
         // 4) 방 참여 검증(복원 대기 중이면 스냅샷 확인, 끝난 방이면 room-finished) 후 join
-        void admitToRoom(this.roomService, socket, roomId, data.userId, next);
+        // 정지·탈퇴·모든 기기 로그아웃한 회원은 토큰이 살아 있어도 받지 않는다(Spring 에 확인)
+        void admitActiveMember(
+          this.memberStatus,
+          token,
+          this.roomService,
+          socket,
+          roomId,
+          data.userId,
+          next,
+        );
       } catch (error) {
         const errorMessage =
           error instanceof Error ? error.message : 'Unknown error';
@@ -166,6 +178,8 @@ export class AnnouncementGateway
           () => this.roomService.getStage(roomId),
           this.logger,
         );
+        // 붙어 있는 동안 정지·로그아웃되면 끊는다
+        watchMemberStatus(client, this.memberStatus);
         // this.roomService.addParticipant(
         //   roomId,
         //   userInfo.userId,
