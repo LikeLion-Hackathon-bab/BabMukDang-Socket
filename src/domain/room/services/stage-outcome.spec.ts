@@ -78,7 +78,7 @@ describe('F55·F60 단계 결과 미확정 시 재선택', () => {
     expect(sc).toMatchObject({
       stage: 'date',
       reason: 'no-common-time',
-      message: '모두가 가능한 시간대가 없어요. 날짜를 다시 정할게요',
+      message: '모두가 가능한 시간대가 없어요. 날짜를 다시 정할게요.',
     });
   });
 
