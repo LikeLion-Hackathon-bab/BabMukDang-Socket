@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: ['fix/three-friend-flow']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: 타입 검사 (시험 포함)
+        run: npx tsc -p tsconfig.json --noEmit
+      - name: lint (오류만)
+        run: npx eslint "src/**/*.ts" --quiet
+      - name: 빌드
+        run: npm run build
+      - name: 시험 (Redis 포함)
+        run: npx jest --ci
+        env:
+          REDIS_TEST_URL: redis://127.0.0.1:6379
