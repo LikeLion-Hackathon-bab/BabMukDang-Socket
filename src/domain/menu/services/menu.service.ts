@@ -303,9 +303,16 @@ export class MenuService extends BaseService<MenuStore> {
   private async createInitialState(roomId: string): Promise<MenuStore> {
     const menus = await this.getMenuRecommendation(roomId);
     // 음식이 아닌 분류·이름 없는 코드를 빼고, 모자라면 다음 추천·기본 메뉴로 채운다
+    // 지금 방에 남은 참여자의 취향만 쓴다(알레르기 메뉴는 빼고, 좋아하는 종류는 위로)
+    const room = this.roomStore.getRoom(roomId);
+    const tastes = Array.from(room?.participants.keys() ?? [])
+      .map((uid) => room?.tastes?.get(uid))
+      .filter((t): t is NonNullable<typeof t> => !!t);
     const availableMenus = buildMenuBallot(
       menus,
       this.roomStore.getFinalState(roomId)?.excludeMenu ?? [],
+      undefined,
+      tastes,
     );
     return {
       availableMenus,
