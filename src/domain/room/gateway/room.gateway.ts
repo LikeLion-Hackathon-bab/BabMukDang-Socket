@@ -10,7 +10,7 @@ import {
   InvitationStage,
   InvitationStageMap,
 } from 'src/domain/common/types/stage';
-import { ReadyStateDto } from '../dto/request.dto';
+import { parseReady, rejectInvalid } from 'src/domain/common/ws-payload';
 import { FinalState } from '../types/room.type';
 import {
   classifySaveError,
@@ -77,11 +77,15 @@ export class RoomHandlers {
 
   handleReadyState(
     client: Socket,
-    payload: ReadyStateDto,
+    payload: unknown,
     roomId: string,
     userInfo: UserInfo,
   ) {
-    const { isReady } = payload;
+    const isReady = parseReady(payload);
+    if (isReady === undefined) {
+      rejectInvalid(client, 'ready-state');
+      return;
+    }
 
     const accepted = this.roomService.updateParticipantReadyState(
       roomId,
