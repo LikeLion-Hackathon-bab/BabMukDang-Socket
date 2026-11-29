@@ -12,15 +12,15 @@ type PresignInput = { userId: string; contentType: string; size: number };
 /** 형식·크기·사용자 id 를 확인한다. 실패하면 400 */
 function check(opts: PresignInput) {
   if (!IMAGE_TYPES.test(opts.contentType))
-    throw new BadRequestException('unsupported image type');
+    throw new BadRequestException('지원하지 않는 사진 형식이에요.');
   if (
     !Number.isInteger(opts.size) ||
     opts.size < 1 ||
     opts.size > MAX_UPLOAD_BYTES
   )
-    throw new BadRequestException('file too large');
+    throw new BadRequestException('사진 용량은 10MB까지 올릴 수 있어요.');
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(opts.userId))
-    throw new BadRequestException('invalid user');
+    throw new BadRequestException('사용자 정보가 올바르지 않아요.');
 }
 
 @Injectable()
