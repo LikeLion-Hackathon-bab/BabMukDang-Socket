@@ -253,9 +253,11 @@ export class RoomHandlers {
   sendRoomSnapshot(client: Socket, roomId: string): void {
     const room = this.roomService.getRoom(roomId);
     if (!room) return;
+    // snapshot: 단계가 바뀐 것이 아니라 다시 보낸 것이다. 화면은 번호가 같으면 준비 표시를 풀지 않는다
     client.emit('stage-changed', {
       stage: room.stage,
       updatedAt: Date.now(),
+      snapshot: true,
       ...this.stageClock(roomId),
     });
     client.emit('initial-state-response', {

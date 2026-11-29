@@ -214,7 +214,9 @@ describe('단계 마감 타이머', () => {
     const { client, sent } = fakeClient();
     expect(h.rejectIfLocked(client, ROOM, 'pick-menu', seq - 1)).toBe(true);
     expect(sent[0].payload.reason).toBe('stale-stage');
-    expect(sent.some((s) => s.ev === 'stage-changed')).toBe(true);
+    expect(sent.find((s) => s.ev === 'stage-changed')?.payload).toEqual(
+      expect.objectContaining({ stage: 'menu', stageSeq: seq, snapshot: true }),
+    );
     // 지금 번호이거나 번호가 없으면(옛 화면) 받는다
     expect(h.rejectIfLocked(client, ROOM, 'pick-menu', seq)).toBe(false);
     expect(h.rejectIfLocked(client, ROOM, 'pick-menu')).toBe(false);
