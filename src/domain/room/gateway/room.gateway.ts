@@ -46,6 +46,18 @@ const SAVE_FAIL_MESSAGE: Record<MeetingSaveFailReason, string> = {
   rejected: '지금은 밥약을 저장할 수 없어요. 잠시 후 다시 시도해 주세요.',
 };
 
+/** 표·선택 이벤트를 받는 단계. 다른 단계에서 오면 거절한다 */
+export const STAGE_OF_EVENT: Record<string, string> = {
+  'pick-dates': 'date',
+  'pick-times': 'time',
+  'add-location-candidate': 'location',
+  'remove-location': 'location',
+  'vote-location': 'location-vote',
+  'exclude-menu': 'exclude-menu',
+  'pick-menu': 'menu',
+  'pick-restaurant': 'restaurant',
+};
+
 @Injectable()
 export class RoomHandlers {
   constructor(
@@ -119,6 +131,21 @@ export class RoomHandlers {
    * 거부했으면 true. 보낸 사람이 화면을 서버 상태로 되돌릴 수 있게 현재 단계 상태를 다시 보낸다.
    */
   rejectIfLocked(client: Socket, roomId: string, event?: string): boolean {
+    // 지나간(또는 아직 오지 않은) 단계의 표·선택은 받지 않는다. 받으면 확정된 단계의 표가 바뀌고 방 전체에 방송된다
+    const expected = event ? STAGE_OF_EVENT[event] : undefined;
+    const stage = this.roomService.getStage(roomId);
+    if (expected && stage !== expected) {
+      this.logger.log(
+        `Rejected ${event} from ${client.id} in room ${roomId}: stage is ${stage}`,
+      );
+      client.emit('action-rejected', {
+        reason: 'stale-stage',
+        stage,
+        message: '지금 단계에서는 바꿀 수 없어요.',
+      });
+      this.roomService.getStageState(roomId, client.id);
+      return true;
+    }
     if (!this.roomService.isLocked(roomId)) return false;
     this.logger.log(
       `Rejected ${event ?? 'change'} from ${client.id} in locked room ${roomId}`,
