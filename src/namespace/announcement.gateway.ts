@@ -5,11 +5,12 @@ import {
   WebSocketServer,
   WebSocketGateway,
 } from '@nestjs/websockets';
-import { Inject } from '@nestjs/common';
+import { Inject, UseInterceptors } from '@nestjs/common';
 import { Socket, Server } from 'socket.io';
 import { JwtService } from '@nestjs/jwt';
 import { admitToRoom, verifyToken, getWsCtx } from './utils';
 import { WsLogger } from 'src/domain/common/logger/ws-logger.service';
+import { WsErrorInterceptor } from 'src/domain/common/ws-error.interceptor';
 import { RoomStoreService } from 'src/domain/room';
 import { ANNOUNCEMENT_ROOM_STORE } from './announcement.handlers';
 import { ChatHandlers } from 'src/domain/chat';
@@ -52,6 +53,8 @@ import { WS_MAX_BUFFER } from 'src/domain/common/ws-payload';
   // 메시지 하나의 크기 제한. 기본 1MB 면 큰 메시지 몇 개로 서버 메모리를 크게 잡을 수 있다
   maxHttpBufferSize: WS_MAX_BUFFER,
 })
+// 전역 APP_INTERCEPTOR 는 게이트웨이에 걸리지 않는다. 처리 중 오류를 action-rejected(server-error)로 보낸다
+@UseInterceptors(WsErrorInterceptor)
 export class AnnouncementGateway
   implements
     OnGatewayInit,
