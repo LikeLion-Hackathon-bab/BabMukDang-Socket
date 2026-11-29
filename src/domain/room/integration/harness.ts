@@ -262,7 +262,11 @@ export async function seedAnnouncement(
   port: number,
   postId: string,
   userIds: string[],
-  opts: { authoritative?: boolean } = {},
+  opts: {
+    authoritative?: boolean;
+    /** 사용자별 최근 먹은 메뉴(메뉴 제외 단계에 보이는 목록) */
+    recentMenu?: Record<string, { code: string; label: string }[]>;
+  } = {},
 ): Promise<number> {
   const res = await fetch(
     `http://127.0.0.1:${port}/api/announcement/${postId}${
@@ -283,7 +287,10 @@ export async function seedAnnouncement(
           userName: `user${u}`,
           userProfileImageURL: '',
         })),
-        recentMenu: userIds.map((u) => ({ userId: u, menu: [] })),
+        recentMenu: userIds.map((u) => ({
+          userId: u,
+          menu: opts.recentMenu?.[u] ?? [],
+        })),
       }),
     },
   );
