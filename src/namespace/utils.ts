@@ -30,8 +30,15 @@ export const verifyToken = (
       secret: process.env.JWT_SECRET,
       algorithms: ['HS256', 'HS384', 'HS512'],
     });
-    // 리프레시 토큰(typ:"refresh", 같은 키·sub)과 만료 없는 토큰은 받지 않는다(재리뷰 R2-4)
-    if (!verify || verify.typ === 'refresh' || typeof verify.exp !== 'number') {
+    // 리프레시 토큰(typ:"refresh", 같은 키·sub)과 만료 없는 토큰은 받지 않는다(재리뷰 R2-4).
+    // Spring 처럼 typ 가 있는 토큰은 모두 access 가 아니다. sub 가 없으면 사용자를 알 수 없다
+    if (
+      !verify ||
+      verify.typ !== undefined ||
+      typeof verify.exp !== 'number' ||
+      typeof verify.sub !== 'string' ||
+      verify.sub.length === 0
+    ) {
       throw new UnauthorizedException('인증이 유효하지 않습니다.');
     }
     return verify;
