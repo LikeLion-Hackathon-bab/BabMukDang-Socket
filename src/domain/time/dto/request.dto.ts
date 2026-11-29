@@ -1,13 +1,6 @@
-import { IsArray, IsNotEmpty, IsString, Matches } from 'class-validator';
+// 화면이 보내는 값의 모양. 실제 검사는 src/domain/common/ws-payload.ts 가 한다
 
-export class TimePickDto {
-  @IsString()
-  @IsNotEmpty()
-  userId: string;
-
-  // Array of ranges 'HH:mm–HH:mm'
-  @IsArray()
-  @IsString({ each: true })
-  @Matches(/^\d{2}:\d{2}–\d{2}:\d{2}$/, { each: true })
+/** pick-times. 고른 구간 전체를 매번 보낸다(예: '12:00–13:30') */
+export interface TimePickDto {
   times: string[];
 }

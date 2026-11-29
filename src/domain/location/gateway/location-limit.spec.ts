@@ -97,3 +97,28 @@ describe('F48 장소 후보 한도 안내', () => {
     ).not.toContain('망원');
   });
 });
+
+describe('add-location-candidate 입력 모양', () => {
+  it('화면처럼 id 없이 보내면 서버가 id 를 만들고, 주소가 없으면 빈 문자열로 둔다', () => {
+    const t = setup();
+    const a = t.client('s1');
+    const handlers = new LocationHandlers(quiet as never, t.service);
+    handlers.server = { to: () => ({ emit: () => {} }) } as unknown as Server;
+    // 지도에서 고른 위치: LocationSelectionPage 가 보내는 값 그대로(id 없음, 주소 없음)
+    handlers.handleAddLocationCandidate(
+      a.socket,
+      { placeName: '지도에서 고른 위치', lat: 37.55, lng: 126.92 },
+      t.R,
+      { userId: '1', username: '1', role: 'ROLE_MEMBER' },
+    );
+    const [c] = t.service.getCandidates(t.R);
+    expect(typeof c.id).toBe('string');
+    expect(c.id.length).toBeGreaterThan(0);
+    expect(c).toMatchObject({
+      placeName: '지도에서 고른 위치',
+      lat: 37.55,
+      lng: 126.92,
+      address: '',
+    });
+  });
+});

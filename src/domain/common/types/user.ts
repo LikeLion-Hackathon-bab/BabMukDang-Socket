@@ -1,5 +1,3 @@
-import { IsString, IsNotEmpty, IsOptional } from 'class-validator';
-
 export type Id = string;
 export interface UserInfo {
   userId: string;
@@ -7,20 +5,10 @@ export interface UserInfo {
   role: string;
 }
 
-export class UserDto {
-  @IsString()
-  @IsNotEmpty()
+/** 채팅 한 줄에 붙는 보낸 사람 */
+export interface UserDto {
   userId: string;
-
-  @IsString()
-  @IsNotEmpty()
   username: string;
-
-  @IsOptional()
-  @IsString()
   email?: string;
-
-  @IsOptional()
-  @IsString()
   role?: string;
 }

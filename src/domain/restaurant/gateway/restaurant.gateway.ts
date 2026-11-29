@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Server, Socket } from 'socket.io';
 import type { UserInfo } from 'src/domain/common/types';
 import { WsLogger } from 'src/domain/common/logger/ws-logger.service';
-import { RestaurantActionDto } from '../dto/request.dto';
+import type { RestaurantActionDto } from '../dto/request.dto';
 import { RestaurantService } from '../services/restaurant.service';
 
 @Injectable()
