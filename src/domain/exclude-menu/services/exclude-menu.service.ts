@@ -269,6 +269,8 @@ export class ExcludeMenuService extends BaseService<ExcludeMenuStore> {
     } else {
       userExclusions.set(itemId.code, itemId);
     }
+    // 단계 밖에서 받은 임시 Map 이면 저장하지 않는다
+    if (this.getStepState(roomId)) this.bumpVersion(roomId);
 
     this.logger.log(
       `Added exclusion for user ${userId} in room ${roomId}: ${itemId.label}`,
@@ -286,6 +288,7 @@ export class ExcludeMenuService extends BaseService<ExcludeMenuStore> {
   ): boolean {
     const userExclusions = this.getUserExclusions(roomId, userId);
     userExclusions.delete(exclusion.code);
+    if (this.getStepState(roomId)) this.bumpVersion(roomId);
 
     this.logger.log(
       `Removed exclusion for user ${userId} in room ${roomId}: ${exclusion.label}`,
