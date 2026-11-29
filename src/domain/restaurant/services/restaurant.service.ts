@@ -125,8 +125,15 @@ export class RestaurantService extends BaseService<RestaurantStore> {
     if (!pending) {
       pending = this.createInitialState(roomId)
         .then((state) => {
-          if (this.roomStore.getRoom(roomId) === room && !room.restaurant)
+          if (
+            this.roomStore.getRoom(roomId) === room &&
+            room.stage === 'restaurant' &&
+            !room.restaurant
+          ) {
             room.restaurant = state;
+            // 재시작 뒤 검색을 다시 하지 않도록 목록도 저장한다(#75)
+            this.roomStore.bump(room);
+          }
           return room.restaurant ?? state;
         })
         .catch((error: unknown) => {
@@ -268,6 +275,7 @@ export class RestaurantService extends BaseService<RestaurantStore> {
     if (!state) return false;
 
     state.restaurantUserList.set(userId, restaurantId);
+    this.bumpVersion(roomId);
 
     this.logger.log(
       `User ${userId} picked restaurant ${restaurantId} in room ${roomId}`,
