@@ -144,7 +144,8 @@ export class FakeSpring {
     string,
     { meetingAt: string; location: string; restaurant: string }
   >();
-  acceptedInvitations = new Set<string>(['3']);
+  /** 그룹 초대(TimeToEat#399)는 id 를 'g' + 그룹 id 로 담는다 */
+  acceptedInvitations = new Set<string>(['3', 'g5']);
   delayMs = 0;
   failNext = 0;
   private server = http.createServer((req, res) => {
@@ -159,9 +160,14 @@ export class FakeSpring {
       if (req.headers['x-room-key'] !== QA_ENV.ROOM_RESULT_KEY)
         return json(403);
       const parsed = JSON.parse(body || '{}') as Record<string, unknown>;
-      const inv = /^\/api\/v1\/meetings\/invitations\/(\d+)\/result$/.exec(
+      const one = /^\/api\/v1\/meetings\/invitations\/(\d+)\/result$/.exec(
         req.url ?? '',
       );
+      const grp =
+        /^\/api\/v1\/meetings\/invitation-groups\/(\d+)\/result$/.exec(
+          req.url ?? '',
+        );
+      const inv = one ?? (grp ? [grp[0], 'g' + grp[1]] : null);
       const ann = /^\/api\/v1\/meetings\/(\d+)\/result$/.exec(req.url ?? '');
       if (inv)
         this.invitationCalls.push({ id: inv[1], body: parsed, at: Date.now() });
@@ -196,13 +202,14 @@ export class FakeSpring {
             code: 'HTTP_409',
             message: '수락된 초대가 아닙니다.',
           });
-        const { meetingAt, location, restaurant, invitationId } =
+        const { meetingAt, location, restaurant, invitationId, groupId } =
           parsed as Record<string, string>;
         if (
           !/[+-]\d{2}:\d{2}$|Z$/.test(String(meetingAt)) ||
           !location ||
           !restaurant ||
-          (invitationId !== undefined && String(invitationId) !== id)
+          (invitationId !== undefined && String(invitationId) !== id) ||
+          (groupId !== undefined && 'g' + String(groupId) !== id)
         )
           return json(400, { code: 'HTTP_400' });
         const next = { meetingAt, location, restaurant };
