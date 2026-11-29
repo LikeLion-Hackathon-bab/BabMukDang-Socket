@@ -99,7 +99,7 @@ describe('소켓 입력 검사', () => {
     expect(
       store
         .getChatMessages(roomId)
-        .every((m) => m.text.length <= CHAT_TEXT_MAX),
+        .every((m) => (m.text ?? '').length <= CHAT_TEXT_MAX),
     ).toBe(true);
   });
 });

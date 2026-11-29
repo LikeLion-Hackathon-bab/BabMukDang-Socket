@@ -9,8 +9,8 @@ import type { Socket } from 'socket.io';
 
 /** 채팅 한 개의 최대 글자 수 */
 export const CHAT_TEXT_MAX = 1000;
-/** 날짜 선택 최대 개수(두 달) */
-export const PICK_DATES_MAX = 62;
+/** 날짜 선택 최대 개수(달력에 상한이 없어 1년으로 둔다) */
+export const PICK_DATES_MAX = 366;
 /** 시간 구간 최대 개수(30분 단위 하루) */
 export const PICK_TIMES_MAX = 48;
 /** 날짜·시간 값 하나의 최대 길이 */
