@@ -26,7 +26,10 @@ describe('소켓 입력 검사', () => {
   it('날짜는 짧은 문자열 배열만 받는다', () => {
     expect(validDates({ dates: ['2026-12-01'] })).toEqual(['2026-12-01']);
     expect(validDates({ dates: [1, 2] })).toBeNull();
-    expect(validDates({ dates: Array(63).fill('2026-12-01') })).toBeNull();
+    expect(validDates({ dates: Array(366).fill('2026-12-01') })).toHaveLength(
+      366,
+    );
+    expect(validDates({ dates: Array(367).fill('2026-12-01') })).toBeNull();
   });
 
   it('채팅은 1–500자 문자열만 받는다', () => {

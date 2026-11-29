@@ -44,6 +44,7 @@ import {
   validTimes,
 } from 'src/domain/common/ws-payload';
 import { socketAllowRequest, socketCorsOrigin } from 'src/cors-origins';
+import { WS_MAX_BUFFER } from 'src/domain/common/ws-payload';
 
 @WebSocketGateway({
   namespace: '/invitation',
@@ -52,6 +53,8 @@ import { socketAllowRequest, socketCorsOrigin } from 'src/cors-origins';
     methods: ['GET', 'POST'],
   },
   allowRequest: socketAllowRequest,
+  // 메시지 하나의 크기 제한. 기본 1MB 면 큰 메시지 몇 개로 서버 메모리를 크게 잡을 수 있다
+  maxHttpBufferSize: WS_MAX_BUFFER,
 })
 export class InvitationGateway
   implements
