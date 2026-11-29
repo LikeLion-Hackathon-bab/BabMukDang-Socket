@@ -89,6 +89,14 @@ describe('참여 취소 알림', () => {
     await sleep(500);
     expect(back.errors).toContain('Forbidden: not a room member');
     // 남은 두 명만으로 진행
+    // 후보가 있어야 투표 단계로 간다(재리뷰 N1)
+    a.socket.emit('add-location-candidate', {
+      placeName: '합정',
+      lat: 37.55,
+      lng: 126.91,
+      address: '합정',
+    });
+    await a.waitFor('location-candidate-added');
     await allReadyAndAdvance([a, b], 'location-vote');
     // 같은 알림 재전송은 멱등
     expect(
@@ -190,6 +198,14 @@ describe('참여 취소 알림', () => {
       '12',
     ]);
     // 2명만 준비해도 다음 단계로 간다
+    // 후보가 있어야 투표 단계로 간다(재리뷰 N1)
+    a.socket.emit('add-location-candidate', {
+      placeName: '합정',
+      lat: 37.55,
+      lng: 126.91,
+      address: '합정',
+    });
+    await a.waitFor('location-candidate-added');
     await allReadyAndAdvance([a, b], 'location-vote');
     const again = connectUser(booted.port, '13', roomId);
     clients.push(again);
