@@ -45,7 +45,7 @@ export class LocationHandlers {
       return;
     }
 
-    this.locationService.addCandidate({
+    const { replaced } = this.locationService.addCandidate({
       roomId,
       placeName,
       lat,
@@ -59,6 +59,16 @@ export class LocationHandlers {
     const responseDto: LocationCandidateDto[] =
       this.locationService.getCandidates(roomId);
     this.server.to(roomId).emit('location-candidate-added', responseDto);
+    if (replaced) {
+      // 1인 2개 한도라 마지막 후보를 바꿨다. 넣은 사람에게만 알린다(F48, #54)
+      client.emit('location-candidate-replaced', {
+        removedCandidateId: replaced.id,
+        removedPlaceName: replaced.placeName,
+        placeName,
+        message:
+          '장소 후보는 한 사람당 2개까지예요. 마지막에 넣은 후보를 새 장소로 바꿨어요.',
+      });
+    }
   }
   handleRemoveLocationCandidate(
     client: Socket,
