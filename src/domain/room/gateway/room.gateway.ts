@@ -320,7 +320,10 @@ export class RoomHandlers {
       client.emit('action-rejected', {
         reason: `recoordinate-${result}`,
         stage: this.roomService.getStage(roomId),
-        message: RECOORDINATE_FAIL_MESSAGE[result],
+        message:
+          result === 'limit'
+            ? `다시 고르기는 대기실마다 ${this.roomService.recoordinateMax}번까지 할 수 있어요.`
+            : RECOORDINATE_FAIL_MESSAGE[result],
       });
       return;
     }
