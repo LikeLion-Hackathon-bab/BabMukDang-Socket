@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import { BaseService } from '../../common/base.service';
 import { Id } from 'src/domain/common/types';
 import { LocationCandidateDto } from 'src/domain/location/dto/request.dto';
@@ -38,11 +39,20 @@ export class LocationService extends BaseService<LocationStore> {
     );
     emitter.on(
       'request-initial-state',
-      ({ roomId, stage }: { roomId: string; stage: InvitationStage }) => {
+      ({
+        roomId,
+        stage,
+        target,
+      }: {
+        roomId: string;
+        stage: InvitationStage;
+        target?: string;
+      }) => {
         if (stage !== 'location') return;
         this.logger.log(`Initialized location state for room ${roomId}`);
         emitter.emit('initial-state-response', {
           roomId,
+          target,
           stage: 'location',
           initialState: this.serializeLocationStore(
             this.getStepState(roomId) ?? this.createInitialState(),
@@ -52,11 +62,20 @@ export class LocationService extends BaseService<LocationStore> {
     );
     emitter.on(
       'request-initial-state',
-      ({ roomId, stage }: { roomId: string; stage: InvitationStage }) => {
+      ({
+        roomId,
+        stage,
+        target,
+      }: {
+        roomId: string;
+        stage: InvitationStage;
+        target?: string;
+      }) => {
         if (stage !== 'location-vote') return;
         this.logger.log(`Initialized location vote state for room ${roomId}`);
         emitter.emit('initial-state-response', {
           roomId,
+          target,
           stage: 'location-vote',
           initialState: this.serializeLocationStore(
             this.getStepState(roomId) ?? this.createInitialState(),
@@ -262,16 +281,46 @@ export class LocationService extends BaseService<LocationStore> {
     return true;
   }
 
+  // Set 은 JSON 에서 {} 가 되므로 후보 id 별 userId 배열로 보낸다 (contracts/socket-followups.md)
   private serializeLocationStore(store: LocationStore): {
-    candidates: LocationCandidateDto[];
-    votes: Set<Id>[];
+    candidates: (LocationCandidateDto & { selectedUsers: Id[] })[];
+    votes: Record<Id, Id[]>;
+    voteState: Record<Id, Id[]>;
     maxCandidates: number;
   } {
+    const votes = this.votesRecord(store);
     return {
-      candidates: Array.from(store.candidates.values()),
-      votes: Array.from(store.votes.values()),
+      candidates: this.withVoters(store),
+      votes,
+      // location-vote-updated 와 같은 이름·모양 (Client #66 이 읽음)
+      voteState: votes,
       maxCandidates: store.maxCandidates,
     };
+  }
+
+  private votesRecord(store: LocationStore | undefined): Record<Id, Id[]> {
+    return Object.fromEntries(
+      Array.from(store?.votes.entries() ?? []).map(([id, users]) => [
+        id,
+        Array.from(users),
+      ]),
+    );
+  }
+
+  private withVoters(
+    store: LocationStore | undefined,
+  ): (LocationCandidateDto & { selectedUsers: Id[] })[] {
+    return Array.from(store?.candidates.values() ?? []).map((c) => ({
+      ...c,
+      selectedUsers: Array.from(store?.votes.get(c.id) ?? []),
+    }));
+  }
+
+  /** 투표 화면용: 후보마다 고른 사람 목록을 붙인다 */
+  getCandidatesWithVoters(
+    roomId: string,
+  ): (LocationCandidateDto & { selectedUsers: Id[] })[] {
+    return this.withVoters(this.getStepState(roomId));
   }
 
   /**
@@ -302,8 +351,9 @@ export class LocationService extends BaseService<LocationStore> {
     lng: number;
     address: string;
     userId: string;
-  }): boolean {
+  }): { replaced?: LocationCandidateDto } {
     const state = this.getStepState(roomId);
+    let replaced: LocationCandidateDto | undefined;
 
     // 동일한 userId가 이미 후보를 2개 추가했다면, 가장 새로운 후보를 삭제하고 새로 들어온 후보로 대체
     if (state) {
@@ -313,12 +363,17 @@ export class LocationService extends BaseService<LocationStore> {
 
       if (userCandidates.length >= 2) {
         // 가장 새로운 후보를 찾기
-        const [newestCandidateId] = userCandidates[userCandidates.length - 1];
+        const [newestCandidateId, newest] =
+          userCandidates[userCandidates.length - 1];
+        replaced = newest as LocationCandidateDto;
         state.candidates.delete(newestCandidateId);
         state.votes.delete(newestCandidateId);
       }
     }
-    const candidateId = Date.now().toString();
+    // 같은 ms 에 여러 명이 추가해도 덮어쓰지 않도록 고유 id (문자열 계약 유지)
+    let candidateId = Date.now().toString();
+    while (state?.candidates.has(candidateId))
+      candidateId = `${Date.now()}-${randomUUID().slice(0, 8)}`;
 
     const candidate: LocationCandidateDto & { userId: string } = {
       id: candidateId,
@@ -336,7 +391,7 @@ export class LocationService extends BaseService<LocationStore> {
     this.logger.log(
       `Added candidate ${candidateId} (${placeName}) to room ${roomId}`,
     );
-    return true;
+    return { replaced };
   }
 
   /**
@@ -503,12 +558,6 @@ export class LocationService extends BaseService<LocationStore> {
   }
 
   getSerializedVoteStates(roomId: string): Record<Id, Id[]> {
-    const state = this.getStepState(roomId);
-    return Object.fromEntries(
-      Array.from(state?.votes.entries() ?? []).map(([candidateId, votes]) => [
-        candidateId,
-        Array.from(votes),
-      ]),
-    );
+    return this.votesRecord(this.getStepState(roomId));
   }
 }

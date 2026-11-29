@@ -5,10 +5,15 @@ import { InvitationStage } from 'src/domain/common/types/stage';
 import { AnnouncementStage } from 'src/domain/common/types/stage';
 import { RoomStoreService } from 'src/domain/room/services/room.service';
 import { MenuRecommendationResponseDto } from '../dto/menu-recommendation.dto';
+import { buildMenuBallot, MENU_RECOMMEND_TOP_K } from './menu-candidates';
 
 @Injectable()
 export class MenuService extends BaseService<MenuStore> {
   private readonly logger = new Logger(MenuService.name);
+  /** 방별 진행 중인 초기화 */
+  private readonly inflight = new Map<string, Promise<MenuStore>>();
+  /** AI 추천 시간 제한. 넘으면 기본 메뉴로 메뉴판을 만든다(재리뷰 V1-4) */
+  recommendTimeoutMs = 5000;
 
   constructor(readonly roomStore: RoomStoreService) {
     super(roomStore);
@@ -34,22 +39,48 @@ export class MenuService extends BaseService<MenuStore> {
         });
       },
     );
+    // 리스너가 async 면 EventEmitter 는 Promise 를 버린다. 거부되면 처리되지 않은 거부로 프로세스가 죽을 수 있어 직접 잡는다
     emitter.on(
       'request-initial-state',
-      async ({ roomId, stage }: { roomId: string; stage: InvitationStage }) => {
-        const state = await this.getStepState(roomId);
-        if (stage !== 'menu') return;
-        this.logger.log(`Initialized menu state for room ${roomId}`);
-        emitter.emit('initial-state-response', {
-          roomId,
-          stage: 'menu',
-          initialState: {
-            availableMenus: state?.availableMenus || [],
-            menuPerUserSelections: this.getAllUserSelectionsSerialized(roomId),
-          },
-        });
+      (payload: {
+        roomId: string;
+        stage: InvitationStage;
+        target?: string;
+      }) => {
+        this.sendInitialState(payload).catch((err: unknown) =>
+          this.logger.error(
+            `Failed to send menu initial state for room ${payload.roomId}: ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          ),
+        );
       },
     );
+  }
+
+  private async sendInitialState({
+    roomId,
+    stage,
+    target,
+  }: {
+    roomId: string;
+    stage: InvitationStage;
+    target?: string;
+  }): Promise<void> {
+    if (stage !== 'menu') return;
+    const state = await this.getStepState(roomId);
+    // 추천을 기다리는 동안 단계가 바뀌었으면 메뉴판을 보내지 않는다(재리뷰 V1-4)
+    if (this.roomStore.getRoom(roomId)?.stage !== 'menu') return;
+    this.logger.log(`Initialized menu state for room ${roomId}`);
+    this.roomStore.getEventEmitter().emit('initial-state-response', {
+      roomId,
+      target,
+      stage: 'menu',
+      initialState: {
+        availableMenus: state?.availableMenus || [],
+        menuPerUserSelections: this.getAllUserSelectionsSerialized(roomId),
+      },
+    });
   }
   /**
    * 상태를 가져옵니다
@@ -57,10 +88,7 @@ export class MenuService extends BaseService<MenuStore> {
   async getStepState(roomId: string): Promise<MenuStore | undefined> {
     const room = this.roomStore.getRoom(roomId);
     if (!room || room.stage !== 'menu') return undefined;
-    if (!room.menu) {
-      room.menu = await this.initializeStep(roomId);
-    }
-
+    if (!room.menu) await this.initializeStep(roomId);
     return room.menu;
   }
 
@@ -86,10 +114,9 @@ export class MenuService extends BaseService<MenuStore> {
       this.throwError('Room is not in Step 4', roomId);
     }
 
-    // Step 4 상태가 없으면 초기화
-    if (!room.menu) {
-      room.menu = await this.createInitialState(roomId);
-    }
+    // Step 4 상태가 없으면 초기화(진행 중인 초기화가 있으면 그 결과를 같이 쓴다)
+    if (!room.menu) await this.initializeStep(roomId);
+    if (!room.menu) this.throwError('Menu state not initialized', roomId);
 
     // 상태 업데이트
     updateFn(room.menu);
@@ -132,11 +159,29 @@ export class MenuService extends BaseService<MenuStore> {
       this.throwError('Room not found', roomId);
     }
 
-    const initialState = await this.createInitialState(roomId);
-    room.menu = initialState;
-
-    this.logger.log(`Initialized menu state for room ${roomId}`);
-    return initialState;
+    // 같은 방의 초기화(AI 추천 호출)가 진행 중이면 그 Promise 를 같이 기다린다.
+    // 재접속이 두 번째 초기화를 시작해 메뉴판을 덮고 선택을 비우던 문제(후속 리뷰 FU-1)
+    let pending = this.inflight.get(roomId);
+    if (!pending) {
+      pending = this.createInitialState(roomId)
+        .then((initialState) => {
+          // 기다리는 동안 방이 바뀌었거나(해산·재시드) 이미 채워졌으면 덮지 않는다
+          if (
+            this.roomStore.getRoom(roomId) === room &&
+            room.stage === 'menu' &&
+            !room.menu
+          ) {
+            room.menu = initialState;
+            // 재시작 뒤 추천을 다시 받아 메뉴판이 바뀌지 않게 저장한다(#75)
+            this.roomStore.bump(room);
+            this.logger.log(`Initialized menu state for room ${roomId}`);
+          }
+          return room.menu ?? initialState;
+        })
+        .finally(() => this.inflight.delete(roomId));
+      this.inflight.set(roomId, pending);
+    }
+    return pending;
   }
 
   /**
@@ -162,7 +207,7 @@ export class MenuService extends BaseService<MenuStore> {
     if (state.maxMenusPerUser < 1) return false;
 
     // 사용자별 선택 수가 최대 제한을 초과하지 않는지 확인
-    for (const [menuId, selections] of state.menuPerUserSelections.entries()) {
+    for (const selections of state.menuPerUserSelections.values()) {
       if (selections.size > state.maxMenusPerUser) {
         return false;
       }
@@ -257,10 +302,18 @@ export class MenuService extends BaseService<MenuStore> {
    */
   private async createInitialState(roomId: string): Promise<MenuStore> {
     const menus = await this.getMenuRecommendation(roomId);
-    const availableMenus = menus.map((menu) => ({
-      code: menu.code,
-      label: menu.label,
-    }));
+    // 음식이 아닌 분류·이름 없는 코드를 빼고, 모자라면 다음 추천·기본 메뉴로 채운다
+    // 지금 방에 남은 참여자의 취향만 쓴다(알레르기 메뉴는 빼고, 좋아하는 종류는 위로)
+    const room = this.roomStore.getRoom(roomId);
+    const tastes = Array.from(room?.participants.keys() ?? [])
+      .map((uid) => room?.tastes?.get(uid))
+      .filter((t): t is NonNullable<typeof t> => !!t);
+    const availableMenus = buildMenuBallot(
+      menus,
+      this.roomStore.getFinalState(roomId)?.excludeMenu ?? [],
+      undefined,
+      tastes,
+    );
     return {
       availableMenus,
       menuPerUserSelections: new Map(),
@@ -335,35 +388,9 @@ export class MenuService extends BaseService<MenuStore> {
     } else {
       userSelections.add(userId);
     }
+    // 상태를 직접 바꿨으니 스냅샷에도 남긴다(재시작 뒤 선택 유지, #75)
+    this.bumpVersion(roomId);
     this.logger.log(`User ${userId} selected menu ${menuId} in room ${roomId}`);
-    return true;
-  }
-
-  /**
-   * 선택 마감 시간을 설정합니다
-   */
-  setSelectionDeadline(roomId: string, deadline: number): boolean {
-    if (deadline <= Date.now()) return false;
-
-    this.updateStepState(roomId, (state) => {
-      state.selectionDeadline = deadline;
-    });
-
-    this.logger.log(`Set selection deadline to ${deadline} in room ${roomId}`);
-    return true;
-  }
-
-  /**
-   * 최대 선택 수를 설정합니다
-   */
-  setMaxMenusPerUser(roomId: string, maxCount: number): boolean {
-    if (maxCount < 1 || maxCount > 10) return false;
-
-    this.updateStepState(roomId, (state) => {
-      state.maxMenusPerUser = maxCount;
-    });
-
-    this.logger.log(`Set max menus per user to ${maxCount} in room ${roomId}`);
     return true;
   }
 
@@ -415,7 +442,6 @@ export class MenuService extends BaseService<MenuStore> {
     const participants = this.roomStore.getParticipants(roomId);
     if (participants.size === 0) return [];
     const excludeMenus = this.roomStore.getFinalState(roomId)?.excludeMenu;
-    console.log('excludeMenus', excludeMenus);
     try {
       const response = (await fetch(
         `${process.env.FOOD_RECOMMEND_SERVER}/v1/recommend`,
@@ -424,14 +450,15 @@ export class MenuService extends BaseService<MenuStore> {
           body: JSON.stringify({
             user_ids: Array.from(participants.keys()),
             exclude_menus: excludeMenus,
-            top_k: 6,
+            top_k: MENU_RECOMMEND_TOP_K,
           }),
           headers: {
             'Content-Type': 'application/json',
           },
+          signal: AbortSignal.timeout(this.recommendTimeoutMs),
         },
       ).then((res) => res.json())) as MenuRecommendationResponseDto;
-      return response.recommendations;
+      return response.recommendations ?? [];
     } catch (error) {
       this.logger.error(`Error getting menu recommendation: ${error}`);
       return [];

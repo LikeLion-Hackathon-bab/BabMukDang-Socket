@@ -8,7 +8,7 @@ import {
 import { Inject } from '@nestjs/common';
 import { Socket, Server } from 'socket.io';
 import { JwtService } from '@nestjs/jwt';
-import { verifyToken, getWsCtx } from './utils';
+import { admitToRoom, verifyToken, getWsCtx } from './utils';
 import { WsLogger } from 'src/domain/common/logger/ws-logger.service';
 import { RoomStoreService } from 'src/domain/room';
 import { INVITATION_ROOM_STORE } from './invitation.handlers';
@@ -33,12 +33,28 @@ import { ExcludeMenuDto } from 'src/domain/exclude-menu/dto';
 import { RestaurantActionDto } from 'src/domain/restaurant/dto';
 import { LocationCandidateDto, CandidateIdDto } from 'src/domain/location/dto';
 
+import {
+  rejectInvalid,
+  validBoolean,
+  validChatText,
+  validDates,
+  validId,
+  validLocation,
+  validMenuItem,
+  validTimes,
+} from 'src/domain/common/ws-payload';
+import { socketAllowRequest, socketCorsOrigin } from 'src/cors-origins';
+import { WS_MAX_BUFFER } from 'src/domain/common/ws-payload';
+
 @WebSocketGateway({
   namespace: '/invitation',
   cors: {
-    origin: '*',
+    origin: socketCorsOrigin,
     methods: ['GET', 'POST'],
   },
+  allowRequest: socketAllowRequest,
+  // 메시지 하나의 크기 제한. 기본 1MB 면 큰 메시지 몇 개로 서버 메모리를 크게 잡을 수 있다
+  maxHttpBufferSize: WS_MAX_BUFFER,
 })
 export class InvitationGateway
   implements
@@ -71,6 +87,7 @@ export class InvitationGateway
     this.server = server;
     // pass scoped server so broadcasting stays within this namespace
     this.room.handleAutoProgressInvitation(this.server);
+    this.room.handleRoomLifecycle(this.server);
     this.room.handleInitialStateResponse(this.server);
     this.room.handleFinalStateResponse(this.server);
     this.location.server = this.server;
@@ -120,18 +137,8 @@ export class InvitationGateway
         if (!rawRoomId) return next(new Error('No room found for this user'));
         const roomId = `invitation:${rawRoomId}`;
 
-        // 4) 방 참여 검증, 방에 있는 인원인지
-        const ok = this.roomService.canJoin(roomId, data.userId);
-        console.log(ok, data.userId);
-        if (!ok) return next(new Error('Forbidden: not a room member'));
-        data.roomId = roomId;
-        // 기존 연결 정리
-        // this.roomService.removeParticipant(socket.data.roomId, socket.data.userId);
-
-        // 5) 최초 1회만 join 처리
-        void socket.join(roomId);
-
-        next();
+        // 4) 방 참여 검증(복원 대기 중이면 스냅샷 확인, 끝난 방이면 room-finished) 후 join
+        void admitToRoom(this.roomService, socket, roomId, data.userId, next);
       } catch (error) {
         const errorMessage =
           error instanceof Error ? error.message : 'Unknown error';
@@ -148,6 +155,9 @@ export class InvitationGateway
 
       // 사용자를 방에 추가
       if (userInfo && userInfo.userId && roomId) {
+        // 아무도 안 보는 방을 정리할 때 쓴다(cleanupInactiveRooms)
+        this.roomService.noteConnected(roomId);
+        (client.data as { counted?: boolean }).counted = true;
         // 채팅 메시지 전송
         const chatMessages = this.roomService.getChatMessages(roomId);
         client.emit('chat-messages', chatMessages);
@@ -161,7 +171,20 @@ export class InvitationGateway
           ),
         });
         client.emit('room-assigned', { roomId: roomId.split(':')[1] });
-        this.roomService.getStageState(roomId);
+        // 초대방도 재접속 때 지금까지의 확정값을 보낸다(재리뷰 q3 §4: 전에는 보내지 않아 태그가 비었다)
+        client.emit('final-state-response', {
+          roomId,
+          finalState: this.roomService.getFinalState(roomId),
+        });
+        // 공고방과 같이 재접속 때 준비 상태를 맞춘다(S5)
+        this.room.syncReadyOnReconnect(
+          this.server,
+          client,
+          roomId,
+          userInfo.userId,
+        );
+        // 현재 단계 상태는 들어온 사람에게만 보낸다(남은 사람 화면은 이미 최신이다)
+        this.roomService.getStageState(roomId, client.id);
         // 방 참여 이벤트 발생
         this.server
           .to(roomId)
@@ -202,6 +225,11 @@ export class InvitationGateway
       handler: 'handleDisconnect',
     });
     bound.log(`Client disconnected: ${client.id}`);
+    const data = client.data as { counted?: boolean } | undefined;
+    if (roomId && data?.counted) {
+      data.counted = false;
+      this.roomService.noteDisconnected(roomId);
+    }
     if (userInfo.userId && roomId) {
       this.server
         .to(roomId)
@@ -219,6 +247,14 @@ export class InvitationGateway
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
+    if (
+      this.rejectIfInvalid(
+        client,
+        roomId,
+        validBoolean(payload, 'isReady') === null,
+      )
+    )
+      return;
     return this.room.handleReadyState(client, payload, roomId, userInfo);
   }
 
@@ -231,6 +267,9 @@ export class InvitationGateway
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
+    if (this.rejectIfInvalid(client, roomId, validDates(payload) === null))
+      return;
+    if (this.room.rejectIfLocked(client, roomId, 'pick-dates')) return;
     this.date.handlePickDates(client, payload, roomId, userInfo);
   }
 
@@ -242,6 +281,9 @@ export class InvitationGateway
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
+    if (this.rejectIfInvalid(client, roomId, validTimes(payload) === null))
+      return;
+    if (this.room.rejectIfLocked(client, roomId, 'pick-times')) return;
     this.time.handlePickTimes(client, payload, roomId, userInfo);
   }
   @SubscribeMessage('chat-message')
@@ -251,6 +293,8 @@ export class InvitationGateway
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
+    if (this.rejectIfInvalid(client, roomId, validChatText(payload) === null))
+      return;
     return this.chat.handleChatMessage(client, payload, roomId, userInfo);
   }
 
@@ -262,6 +306,10 @@ export class InvitationGateway
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
+    if (this.rejectIfInvalid(client, roomId, validLocation(payload) === null))
+      return;
+    if (this.room.rejectIfLocked(client, roomId, 'add-location-candidate'))
+      return;
     return this.location.handleAddLocationCandidate(
       client,
       payload,
@@ -276,6 +324,15 @@ export class InvitationGateway
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
+    if (
+      this.rejectIfInvalid(
+        client,
+        roomId,
+        validId(payload, 'candidateId') === null,
+      )
+    )
+      return;
+    if (this.room.rejectIfLocked(client, roomId, 'remove-location')) return;
     return this.location.handleRemoveLocationCandidate(
       client,
       payload,
@@ -293,6 +350,15 @@ export class InvitationGateway
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
+    if (
+      this.rejectIfInvalid(
+        client,
+        roomId,
+        validId(payload, 'candidateId') === null,
+      )
+    )
+      return;
+    if (this.room.rejectIfLocked(client, roomId, 'vote-location')) return;
     return this.location.handleVoteLocation(client, payload, roomId, userInfo);
   }
 
@@ -304,6 +370,9 @@ export class InvitationGateway
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
+    if (this.rejectIfInvalid(client, roomId, validMenuItem(payload) === null))
+      return;
+    if (this.room.rejectIfLocked(client, roomId, 'exclude-menu')) return;
     return this.excludeMenu.handleExcludeMenu(
       client,
       payload,
@@ -320,6 +389,11 @@ export class InvitationGateway
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
+    if (
+      this.rejectIfInvalid(client, roomId, validId(payload, 'menuId') === null)
+    )
+      return;
+    if (this.room.rejectIfLocked(client, roomId, 'pick-menu')) return;
     return this.menu.handlePickMenu(client, payload, roomId, userInfo);
   }
 
@@ -331,6 +405,15 @@ export class InvitationGateway
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
+    if (
+      this.rejectIfInvalid(
+        client,
+        roomId,
+        validId(payload, 'restaurantId') === null,
+      )
+    )
+      return;
+    if (this.room.rejectIfLocked(client, roomId, 'pick-restaurant')) return;
     return this.restaurant.handlePickRestaurant(
       client,
       payload,
@@ -356,4 +439,14 @@ export class InvitationGateway
   // ) {
   //   return this.restaurant.handleFilterRestaurants(client, payload, roomId);
   // }
+  /** 모양이 틀린 입력은 처리하지 않고 보낸 사람에게만 거부를 알린다(보안 검토 소켓 입력 검사) */
+  private rejectIfInvalid(
+    client: Socket,
+    roomId: string,
+    invalid: boolean,
+  ): boolean {
+    if (!invalid) return false;
+    rejectInvalid(client, this.roomService.getStage(roomId));
+    return true;
+  }
 }

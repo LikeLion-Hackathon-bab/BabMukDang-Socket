@@ -29,7 +29,15 @@ export class ExcludeMenuService extends BaseService<ExcludeMenuStore> {
     });
     emitter.on(
       'request-initial-state',
-      ({ roomId, stage }: { roomId: string; stage: InvitationStage }) => {
+      ({
+        roomId,
+        stage,
+        target,
+      }: {
+        roomId: string;
+        stage: InvitationStage;
+        target?: string;
+      }) => {
         if (stage !== 'exclude-menu') return;
         this.logger.log(`Initialized exclude-menu state for room ${roomId}`);
         const recentMenu: Map<string, MenuRecommendation[]> =
@@ -40,6 +48,7 @@ export class ExcludeMenuService extends BaseService<ExcludeMenuStore> {
         }));
         emitter.emit('initial-state-response', {
           roomId,
+          target,
           stage: 'exclude-menu',
           initialState,
         });
@@ -158,7 +167,7 @@ export class ExcludeMenuService extends BaseService<ExcludeMenuStore> {
     if (state.maxExclusionsPerUser < 0) return false;
 
     // 사용자별 제외 수가 최대 제한을 초과하지 않는지 확인
-    for (const [userId, exclusions] of state.userExclusions.entries()) {
+    for (const exclusions of state.userExclusions.values()) {
       if (exclusions.size > state.maxExclusionsPerUser) {
         return false;
       }
@@ -260,6 +269,8 @@ export class ExcludeMenuService extends BaseService<ExcludeMenuStore> {
     } else {
       userExclusions.set(itemId.code, itemId);
     }
+    // 단계 밖에서 받은 임시 Map 이면 저장하지 않는다
+    if (this.getStepState(roomId)) this.bumpVersion(roomId);
 
     this.logger.log(
       `Added exclusion for user ${userId} in room ${roomId}: ${itemId.label}`,
@@ -277,6 +288,7 @@ export class ExcludeMenuService extends BaseService<ExcludeMenuStore> {
   ): boolean {
     const userExclusions = this.getUserExclusions(roomId, userId);
     userExclusions.delete(exclusion.code);
+    if (this.getStepState(roomId)) this.bumpVersion(roomId);
 
     this.logger.log(
       `Removed exclusion for user ${userId} in room ${roomId}: ${exclusion.label}`,
@@ -320,9 +332,7 @@ export class ExcludeMenuService extends BaseService<ExcludeMenuStore> {
     const serializedUserExclusions = Array.from(userExclusions.entries()).map(
       ([userId, exclusions]) => ({
         userId,
-        exclusions: Array.from(exclusions.entries()).map(
-          ([code, menu]) => menu,
-        ),
+        exclusions: Array.from(exclusions.values()),
       }),
     );
     return serializedUserExclusions;
@@ -358,7 +368,7 @@ export class ExcludeMenuService extends BaseService<ExcludeMenuStore> {
   //       state.availableCategories.splice(index, 1);
 
   //       // 사용자 제외 설정에서도 제거
-  //       for (const [userId, exclusions] of state.userExclusions.entries()) {
+  //       for (const exclusions of state.userExclusions.values()) {
   //         exclusions.delete(category);
   //       }
 

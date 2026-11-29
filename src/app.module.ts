@@ -1,6 +1,5 @@
 import { Module } from '@nestjs/common';
 import { AppController } from './app.controller';
-import { AppService } from './app.service';
 import { ConfigModule } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
@@ -13,8 +12,10 @@ import { InvitationModule } from './namespace/invitation.module';
 import { ImageUploadModule } from './domain/image-upload/image-upload.module';
 import { HttpModule } from '@nestjs/axios';
 import { ServerService } from './domain/room/services/server.service';
+import { RoomPersistenceModule } from './domain/room/persistence/room-persistence.module';
 @Module({
   imports: [
+    RoomPersistenceModule,
     AnnouncementModule,
     InvitationModule,
     LoggerModule,
@@ -29,7 +30,6 @@ import { ServerService } from './domain/room/services/server.service';
   ],
   controllers: [AppController],
   providers: [
-    AppService,
     ServerService,
     { provide: APP_INTERCEPTOR, useClass: WsContextInterceptor },
     { provide: APP_INTERCEPTOR, useClass: WsErrorInterceptor },

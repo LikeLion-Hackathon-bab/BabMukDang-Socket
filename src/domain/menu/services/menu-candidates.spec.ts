@@ -1,0 +1,181 @@
+import { RoomStoreService } from 'src/domain/room/services/room.service';
+import { MenuService } from './menu.service';
+import {
+  buildMenuBallot,
+  FALLBACK_MENUS,
+  isBallotMenu,
+  MENU_BALLOT_SIZE,
+} from './menu-candidates';
+
+const food = (n: number) =>
+  Array.from({ length: n }, (_, i) => ({
+    code: `0101400${i}`,
+    label: `메뉴${i}`,
+  }));
+
+describe('메뉴 투표 후보 거르기', () => {
+  it('음식이 아닌 분류와 이름 없는 코드를 뺀다', () => {
+    const junk = [
+      { code: '00000000', label: '식별불가' },
+      { code: '00000001', label: 'blank1' },
+      { code: '00000002', label: 'blank2' },
+      { code: 'spoon', label: '숟가락' },
+      { code: '15011018', label: 'test1' },
+      { code: '15011019', label: 'test3' },
+      { code: '99999999', label: '' },
+      { code: '99999998' },
+      { code: '99999997', label: '99999997' },
+      { code: '', label: '이름만' },
+    ];
+    junk.forEach((m) => expect(isBallotMenu(m)).toBe(false));
+    expect(isBallotMenu({ code: '05011001', label: '비빔밥' })).toBe(true);
+  });
+
+  it('거른 뒤 모자라면 다음 추천 항목으로 채워 6개를 유지한다', () => {
+    const rec = [
+      { code: '00000000', label: '식별불가' },
+      ...food(2),
+      { code: 'spoon', label: '숟가락' },
+      { code: '00000001', label: 'blank1' },
+      ...food(6).slice(2),
+    ];
+    const out = buildMenuBallot(rec);
+    expect(out).toHaveLength(MENU_BALLOT_SIZE);
+    expect(out.map((m) => m.label)).toEqual(food(6).map((m) => m.label));
+  });
+
+  it('추천이 다 걸러지거나 비면 기본 메뉴로 채우고 제외 메뉴·중복은 넣지 않는다', () => {
+    const rec = [
+      { code: '00000002', label: 'blank2' },
+      { code: '05011001', label: '비빔밥' },
+      { code: '05011001', label: '비빔밥' },
+    ];
+    const out = buildMenuBallot(rec, [FALLBACK_MENUS[0]]);
+    expect(out).toHaveLength(MENU_BALLOT_SIZE);
+    expect(out[0]).toEqual({
+      code: '05011001',
+      label: '비빔밥',
+      recommended: true,
+    });
+    expect(out.map((m) => m.code)).not.toContain(FALLBACK_MENUS[0].code);
+    // 추천에서 온 것은 1개, 나머지는 기본 메뉴
+    expect(out.map((m) => m.recommended)).toEqual([
+      true,
+      ...Array(MENU_BALLOT_SIZE - 1).fill(false),
+    ]);
+    expect(new Set(out.map((m) => m.code)).size).toBe(out.length);
+    expect(buildMenuBallot(undefined)).toHaveLength(MENU_BALLOT_SIZE);
+    expect(buildMenuBallot(undefined).every((m) => !m.recommended)).toBe(true);
+  });
+
+  it('메뉴 단계 초기 상태가 추천 서버 응답을 걸러서 투표에 올린다', async () => {
+    const store = new RoomStoreService(
+      { log: () => {}, error: () => {}, warn: () => {} } as never,
+      {} as never,
+    );
+    store.seedFromAnnouncement('announcement:1', {
+      participants: [{ userId: '1', userName: 'a' }],
+      recentMenu: [],
+    } as never);
+    const svc = new MenuService(store);
+    const original = global.fetch;
+    let body: { top_k?: number } = {};
+    global.fetch = jest.fn((_url: unknown, init?: { body?: string }) => {
+      body = JSON.parse(init?.body ?? '{}') as { top_k?: number };
+      return Promise.resolve({
+        json: () =>
+          Promise.resolve({
+            recommendations: [
+              { code: '00000000', label: '식별불가' },
+              { code: '15011018', label: 'test1' },
+              { code: '05011001', label: '비빔밥' },
+              { code: '12345678' },
+            ],
+          }),
+      });
+    }) as unknown as typeof fetch;
+    try {
+      const state = await (
+        svc as unknown as {
+          createInitialState: (id: string) => Promise<{
+            availableMenus: { code: string; label: string }[];
+          }>;
+        }
+      ).createInitialState('announcement:1');
+      expect(body.top_k).toBeGreaterThan(MENU_BALLOT_SIZE);
+      expect(state.availableMenus).toHaveLength(MENU_BALLOT_SIZE);
+      expect(state.availableMenus[0].label).toBe('비빔밥');
+      expect(state.availableMenus.map((m) => m.label)).not.toContain(
+        '식별불가',
+      );
+    } finally {
+      global.fetch = original;
+    }
+  });
+});
+
+describe('메뉴 투표 후보: 식사 메뉴와 참여자 취향', () => {
+  const rec = [
+    { code: '13011012', label: '단무지' }, // 곁들이
+    { code: '01011001', label: '쌀밥' }, // 곁들이
+    { code: '10011002', label: '새우튀김' }, // 곁들이
+    { code: '02011029', label: '짬뽕' }, // 중식, 갑각류
+    { code: '01016011', label: '연어초밥' }, // 일식, 생선
+    { code: '04017001', label: '된장찌개' },
+    { code: '02011001', label: '간자장' }, // 중식
+    { code: '10012003', label: '돈가스' }, // 일식·분식
+    { code: '06012005', label: '불고기' },
+  ];
+
+  it('반찬·김치·밥 같은 곁들이는 올리지 않는다', () => {
+    const out = buildMenuBallot(rec);
+    const labels = out.map((m) => m.label);
+    expect(labels).not.toContain('단무지');
+    expect(labels).not.toContain('쌀밥');
+    expect(labels).not.toContain('새우튀김');
+    expect(out).toHaveLength(MENU_BALLOT_SIZE);
+  });
+
+  it('한 명이라도 알레르기가 있으면 그 재료 메뉴를 뺀다(직접 입력한 글자 포함)', () => {
+    const out = buildMenuBallot(rec, [], MENU_BALLOT_SIZE, [
+      { allergies: ['90020005'] }, // 갑각류
+      { customAllergies: ['연어'] },
+    ]);
+    const labels = out.map((m) => m.label);
+    expect(labels).not.toContain('짬뽕');
+    expect(labels).not.toContain('연어초밥');
+    // 기본 메뉴로 채울 때도 같은 규칙
+    expect(labels).not.toContain('해물칼국수');
+    expect(labels).not.toContain('연어초밥');
+  });
+
+  it('좋아하는 종류는 위로, 싫어하는 종류는 아래로 보낸다', () => {
+    const out = buildMenuBallot(rec, [], MENU_BALLOT_SIZE, [
+      { likes: ['90010002'], dislikes: ['90010003'] }, // 중식 좋아함, 일식 싫어함
+      { likes: ['90010002'] },
+    ]);
+    const labels = out.map((m) => m.label);
+    expect(labels.slice(0, 2)).toEqual(['짬뽕', '간자장']);
+    expect(labels.indexOf('돈가스')).toBeGreaterThan(labels.indexOf('불고기'));
+  });
+
+  it('취향이 없으면 추천 순서를 그대로 지킨다', () => {
+    const out = buildMenuBallot(rec);
+    expect(out.map((m) => m.label).slice(0, 3)).toEqual([
+      '짬뽕',
+      '연어초밥',
+      '된장찌개',
+    ]);
+  });
+
+  it('추천이 없고 알레르기가 많아도 기본 메뉴로 6개를 채운다', () => {
+    const out = buildMenuBallot(
+      [],
+      [{ code: '04017001', label: '된장찌개' }],
+      MENU_BALLOT_SIZE,
+      [{ allergies: ['90020001', '90020007', '90020005', '90020006'] }],
+    );
+    expect(out).toHaveLength(MENU_BALLOT_SIZE);
+    expect(out.map((m) => m.label)).not.toContain('된장찌개');
+  });
+});

@@ -26,10 +26,12 @@ export const verifyToken = (
   jwtService: JwtService,
 ): TokenDto => {
   try {
-    const verify = jwtService.verify<TokenDto>(token, {
+    const verify = jwtService.verify<TokenDto & { typ?: string }>(token, {
       secret: process.env.JWT_SECRET,
+      algorithms: ['HS256', 'HS384', 'HS512'],
     });
-    if (!verify) {
+    // 리프레시 토큰(typ:"refresh", 같은 키·sub)과 만료 없는 토큰은 받지 않는다(재리뷰 R2-4)
+    if (!verify || verify.typ === 'refresh' || typeof verify.exp !== 'number') {
       throw new UnauthorizedException('인증이 유효하지 않습니다.');
     }
     return verify;
@@ -40,3 +42,52 @@ export const verifyToken = (
     throw new UnauthorizedException('인증이 유효하지 않습니다.');
   }
 };
+
+// ===== 방 입장 검증 =====
+/** 소켓 미들웨어가 쓰는 방 저장소의 일부 */
+export interface RoomAdmission {
+  canJoin(roomId: string, userId: string): boolean;
+  ensureRestored(roomId: string): Promise<'ok' | 'unavailable'>;
+  isFinished(roomId: string, userId: string): boolean;
+}
+
+/**
+ * 방 참여를 확인하고 소켓을 방에 넣는다.
+ * - 기동 때 전체 복원이 실패했으면 이 방의 스냅샷을 먼저 읽는다(리뷰 S3-(4)).
+ * - 이미 끝난 방이면 Forbidden 대신 'Room finished' 와 data.reason='room-finished' 를 준다.
+ *   Client 는 결과(내 밥약) 화면으로 보낸다(재리뷰 R2-6, contracts/socket-followups.md §3).
+ */
+export async function admitToRoom(
+  store: RoomAdmission,
+  socket: Socket,
+  roomId: string,
+  userId: string,
+  next: (err?: Error) => void,
+): Promise<void> {
+  const pending = () => {
+    // 일시적이다. Client 는 Forbidden 처럼 영구 거절로 보지 말고 다시 연결한다(후속 리뷰 FU-7)
+    const err = new Error('Room check failed') as Error & { data?: unknown };
+    err.data = { reason: 'restore-pending', retryable: true };
+    return err;
+  };
+  try {
+    if (
+      !store.canJoin(roomId, userId) &&
+      (await store.ensureRestored(roomId)) === 'unavailable'
+    )
+      return next(pending());
+    if (!store.canJoin(roomId, userId)) {
+      if (store.isFinished(roomId, userId)) {
+        const err = new Error('Room finished') as Error & { data?: unknown };
+        err.data = { reason: 'room-finished', roomId: roomId.split(':')[1] };
+        return next(err);
+      }
+      return next(new Error('Forbidden: not a room member'));
+    }
+    (socket.data as { roomId?: string }).roomId = roomId;
+    await socket.join(roomId);
+    next();
+  } catch {
+    next(pending());
+  }
+}

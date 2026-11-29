@@ -1,7 +1,17 @@
-import { Injectable } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  type OnApplicationBootstrap,
+  type OnModuleDestroy,
+  Optional,
+} from '@nestjs/common';
 import { EventEmitter } from 'events';
 import { ChatMessage } from 'src/domain/chat/types/chat.type';
 import { ExtendedParticipant } from '../types/room.type';
+import type {
+  MemberTaste,
+  MenuRecommendation,
+} from 'src/domain/menu/types/menu.type';
 import { Id } from 'src/domain/common/types';
 import { WsLogger } from 'src/domain/common/logger/ws-logger.service';
 import { FinalState, RoomStore } from '../types/room.type';
@@ -10,24 +20,366 @@ import {
   InvitationStage,
 } from 'src/domain/common/types/stage';
 import { ServerService } from './server.service';
+import { clearUndecidedFinal } from './stage-outcome';
 import {
   AnnouncementRequestDto,
   InvitationRequestDto,
 } from 'src/domain/room/dto/server';
+import {
+  ROOM_SNAPSHOT_STORE,
+  type RoomSnapshotStore,
+} from '../persistence/room-snapshot.store';
+import {
+  deserializeRoom,
+  serializeRoom,
+} from '../persistence/room-snapshot.codec';
+/** 초대 시드의 참가자 이름. Spring 은 userName 으로 보낸다(예전 형식 username 도 받는다) */
+const nameOf = (p: { username?: string; userName?: string }): string =>
+  p.userName ?? p.username ?? '';
+
 @Injectable()
-export class RoomStoreService {
+export class RoomStoreService
+  implements OnApplicationBootstrap, OnModuleDestroy
+{
   private readonly rooms: Map<Id, RoomStore> = new Map();
   private readonly eventEmitter: EventEmitter = new EventEmitter();
+  /** 단계 전이(특히 Spring 저장 대기) 중인 방. 같은 완료가 겹쳐 와도 한 번만 처리 */
+  private readonly transitioning = new Set<Id>();
+  private readonly dirty = new Set<Id>();
+  /** 지워야 하는데 Redis 삭제가 실패한 방. 다시 시도한다(리뷰 S3) */
+  private readonly pendingRemovals = new Set<Id>();
+  private retryTimer?: NodeJS.Timeout;
+  private flushScheduled = false;
+  /** 종료 중이면 저장 실패가 재시도 타이머를 다시 만들지 않는다(재리뷰 R2-11) */
+  private destroying = false;
+  /** 저장·삭제 실패 뒤 다시 시도하는 간격 */
+  snapshotRetryMs = 2000;
+  /**
+   * 기동 때 전체 복원(loadAll)이 실패했는지. 그동안 오는 시드·나가기·연결은 해당 방 키를
+   * 먼저 읽어 확인하고, 뒤에서 전체 복원을 다시 시도한다(리뷰 S3-(4)).
+   */
+  private restoreUncertain = false;
+  private restoreTimer?: NodeJS.Timeout;
+  /** 전체 복원 재시도 간격(처음). 실패할 때마다 두 배, 최대 restoreRetryMaxMs(FU-14) */
+  restoreRetryMs = 5000;
+  restoreRetryMaxMs = 60_000;
+  private restoreDelay = 0;
+  /**
+   * 복원 불확실 동안 지운 방. 늦게 끝난 전체 복원(MGET)이 되살리지 않게 한다(후속 리뷰 FU-5)
+   */
+  private readonly deletedDuringRestore = new Set<Id>();
+  /** 복원 불확실 동안 키를 읽지 못해 미룬 나가기. 방을 되살릴 때 적용한다(FU-6) */
+  private readonly pendingLeaves = new Map<
+    Id,
+    Array<{ userId: string; dissolve: boolean }>
+  >();
+  /**
+   * 끝난 방(finish 도달 뒤 지움, 재시작 때 finish 스냅샷 버림). 재접속이 Forbidden 대신
+   * 'room-finished' 이유를 받아 결과 화면으로 갈 수 있게 한다(재리뷰 R2-6). 메모리에만 둔다.
+   */
+  private readonly finishedRooms = new Map<
+    Id,
+    { at: number; members: Set<string> }
+  >();
+  finishedTtlMs = 24 * 3600 * 1000;
+  /**
+   * 나가기 알림 뒤 이 시간 안에 온 시드는 나간 사람을 다시 넣지 않는다(재리뷰 R2-5).
+   * 입장 API 가 DB 를 읽은 직후 그 사람이 나가면, 늦게 도착한 권위 시드가 옛 명단을 담고 있다.
+   */
+  departedWindowMs = 10_000;
   isInvitation: boolean;
+  /** 방별 지금 연결된 소켓 수와 마지막 연결·끊김 시각(메모리만, 스냅샷에 넣지 않는다) */
+  private readonly connections = new Map<Id, number>();
+  private readonly lastSeen = new Map<Id, number>();
+  private sweepTimer?: NodeJS.Timeout;
+  /** 끝난 방(finish, 저장 완료)을 아무도 안 보고 있으면 지우기까지 */
+  finishedIdleMs = Number(process.env.ROOM_FINISHED_IDLE_MS) || 10 * 60_000;
+  /**
+   * 진행 중인 방을 아무도 안 보고 있으면 지우기까지. 다시 들어올 사람이 있어 길게 둔다.
+   * 기본은 스냅샷 보관 기간(ROOM_SNAPSHOT_TTL_SECONDS, 3일)과 같다. 더 길면 재시작 때 사라질 방이 메모리에만 남는다
+   */
+  activeIdleMs =
+    Number(process.env.ROOM_IDLE_MS) ||
+    (Number(process.env.ROOM_SNAPSHOT_TTL_SECONDS) || 3 * 24 * 3600) * 1000;
+  sweepIntervalMs = 60_000;
+
   constructor(
     private readonly logger: WsLogger,
     private readonly serverService: ServerService,
-  ) {}
+    @Optional()
+    @Inject(ROOM_SNAPSHOT_STORE)
+    private readonly snapshots?: RoomSnapshotStore,
+  ) {
+    // 단계별 최종값은 bump 없이 final 에 기록되므로 응답 시점에도 저장한다
+    this.eventEmitter.on('final-state-response', ({ roomId }: { roomId: Id }) =>
+      this.markDirty(roomId),
+    );
+  }
+
+  // ===== 스냅샷 영속화 =====
+  private get namespacePrefix(): string | undefined {
+    if (this.isInvitation === true) return 'invitation:';
+    if (this.isInvitation === false) return 'announcement:';
+    return undefined;
+  }
+
+  /** 앱이 연결을 받기 전에(listen 전) 저장된 방 상태를 되살린다 */
+  async onApplicationBootstrap(): Promise<void> {
+    this.startSweep();
+    const prefix = this.namespacePrefix;
+    if (!this.snapshots?.enabled || !prefix) return;
+    const saved = await this.snapshots.tryLoadAll(prefix);
+    if (!saved) {
+      this.restoreUncertain = true;
+      this.scheduleRestoreRetry();
+      return;
+    }
+    this.restoreEntries(saved, prefix);
+  }
+
+  private restoreEntries(saved: Array<[string, string]>, prefix: string) {
+    let restored = 0;
+    for (const [roomId, json] of saved)
+      if (this.restoreSnapshot(roomId, json) === 'restored') restored++;
+    if (restored > 0)
+      this.logger.log(`Restored ${restored} room(s) from snapshot (${prefix})`);
+  }
+
+  /** 스냅샷 하나를 메모리로 되살린다. 이미 있는 방·지우는 중인 방은 건드리지 않는다 */
+  private restoreSnapshot(
+    roomId: Id,
+    json: string,
+  ): 'restored' | 'finished' | 'skipped' {
+    if (
+      this.rooms.has(roomId) ||
+      this.pendingRemovals.has(roomId) ||
+      this.deletedDuringRestore.has(roomId)
+    )
+      return 'skipped';
+    const room = deserializeRoom(json);
+    if (!room || room.roomId !== roomId) return 'skipped';
+    // finish 는 Spring 저장이 끝난 방이다. 지우다 실패해 남은 것이므로 되살리지 않는다(리뷰 S3)
+    if (room.stage === 'finish') {
+      this.markFinished(roomId, room.participants.keys());
+      void this.removeSnapshot(roomId);
+      return 'finished';
+    }
+    // 준비 카운트다운 타이머는 프로세스와 함께 사라졌다.
+    // 클라이언트도 재연결 시 stage-changed 를 받아 준비를 해제하므로 서버도 맞춘다.
+    for (const p of room.participants.values()) p.ready = false;
+    this.rooms.set(roomId, room);
+    // 키를 못 읽어 미뤄 둔 나가기를 이제 적용한다(FU-6)
+    const leaves = this.pendingLeaves.get(roomId);
+    this.pendingLeaves.delete(roomId);
+    for (const l of leaves ?? []) this.leaveRoom(roomId, l.userId, l.dissolve);
+    return this.rooms.has(roomId) ? 'restored' : 'skipped';
+  }
+
+  private scheduleRestoreRetry(): void {
+    if (this.restoreTimer || this.destroying) return;
+    this.restoreDelay = this.restoreDelay
+      ? Math.min(this.restoreDelay * 2, this.restoreRetryMaxMs)
+      : this.restoreRetryMs;
+    this.restoreTimer = setTimeout(() => {
+      this.restoreTimer = undefined;
+      void this.retryRestore();
+    }, this.restoreDelay);
+    this.restoreTimer.unref?.();
+  }
+
+  private async retryRestore(): Promise<void> {
+    const prefix = this.namespacePrefix;
+    if (!this.restoreUncertain || !prefix || !this.snapshots?.enabled) return;
+    const saved = await this.snapshots.tryLoadAll(prefix);
+    if (!saved) return this.scheduleRestoreRetry();
+    this.restoreEntries(saved, prefix);
+    this.restoreUncertain = false;
+    this.restoreDelay = 0;
+    this.deletedDuringRestore.clear();
+    // 스냅샷이 없던 방의 미룬 나가기는 할 일이 없다
+    this.pendingLeaves.clear();
+  }
+
+  /**
+   * 전체 복원이 아직이면 이 방의 키를 먼저 읽어 되살린다. 시드·나가기·연결 전에 부른다.
+   * 키를 읽지 못하면 'unavailable': 호출한 쪽은 새 방을 만들지 말고 나중에 다시 하게 한다(FU-4).
+   */
+  async ensureRestored(roomId: Id): Promise<'ok' | 'unavailable'> {
+    if (!this.restoreUncertain || this.rooms.has(roomId)) return 'ok';
+    if (!this.snapshots?.enabled) return 'ok';
+    if (this.deletedDuringRestore.has(roomId)) return 'ok';
+    const json = await this.snapshots.get(roomId);
+    if (json === undefined) return 'unavailable';
+    if (typeof json === 'string') {
+      const r = this.restoreSnapshot(roomId, json);
+      if (r === 'restored')
+        this.logger.log(`Restored room ${roomId} on demand (restore pending)`);
+    }
+    return 'ok';
+  }
+
+  /**
+   * 나가기 알림. 복원 불확실 중 키를 읽지 못하면 미뤄 두고 'deferred'(FU-6).
+   * 해산이면 키 삭제와 함께 복원이 되살리지 않게 표시한다.
+   */
+  async leaveRoomRestoring(
+    roomId: Id,
+    userId: string,
+    dissolve: boolean,
+  ): Promise<'left' | 'dissolved' | 'noop' | 'deferred'> {
+    if ((await this.ensureRestored(roomId)) === 'unavailable') {
+      if (dissolve) {
+        this.deletedDuringRestore.add(roomId);
+        void this.removeSnapshot(roomId);
+        return 'dissolved';
+      }
+      const list = this.pendingLeaves.get(roomId) ?? [];
+      list.push({ userId, dissolve });
+      this.pendingLeaves.set(roomId, list);
+      return 'deferred';
+    }
+    return this.leaveRoom(roomId, userId, dissolve);
+  }
+
+  /** 시험·점검용 */
+  isRestoreUncertain(): boolean {
+    return this.restoreUncertain;
+  }
+
+  // ===== 끝난 방 =====
+  /** 끝난 방과 그때의 참여자를 기억한다. members 를 안 주면 지금 방의 참여자 */
+  markFinished(roomId: Id, members?: Iterable<string>): void {
+    const now = Date.now();
+    for (const [id, f] of this.finishedRooms)
+      if (now - f.at > this.finishedTtlMs) this.finishedRooms.delete(id);
+    this.finishedRooms.set(roomId, {
+      at: now,
+      members: new Set(
+        members ?? this.rooms.get(roomId)?.participants.keys() ?? [],
+      ),
+    });
+  }
+
+  /**
+   * 최근에 끝난 방이고 그 사람이 끝날 때의 참여자인지(메모리에 방이 없을 때만 의미가 있다).
+   * 참여자가 아니면 아무 방의 종료 여부를 알 수 없게 false(후속 리뷰 FU-12).
+   */
+  isFinished(roomId: Id, userId: string): boolean {
+    const f = this.finishedRooms.get(roomId);
+    if (!f) return false;
+    if (Date.now() - f.at > this.finishedTtlMs) {
+      this.finishedRooms.delete(roomId);
+      return false;
+    }
+    return !this.rooms.has(roomId) && f.members.has(userId);
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    this.destroying = true;
+    if (this.sweepTimer) clearInterval(this.sweepTimer);
+    this.sweepTimer = undefined;
+    for (const room of this.rooms.values())
+      if (room.timeout) clearTimeout(room.timeout);
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
+    if (this.restoreTimer) clearTimeout(this.restoreTimer);
+    this.restoreTimer = undefined;
+    await this.flush();
+    await Promise.all(
+      Array.from(this.pendingRemovals).map((id) =>
+        this.removeSnapshot(id, false),
+      ),
+    );
+  }
+
+  private scheduleRetry(): void {
+    if (this.retryTimer || this.destroying) return;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = undefined;
+      for (const id of Array.from(this.pendingRemovals))
+        if (!this.rooms.has(id)) void this.removeSnapshot(id);
+        else this.pendingRemovals.delete(id);
+      void this.flush();
+    }, this.snapshotRetryMs);
+    this.retryTimer.unref?.();
+  }
+
+  /** 스냅샷을 지운다. 실패하면 다시 시도 목록에 넣는다 */
+  private async removeSnapshot(roomId: Id, retry = true): Promise<void> {
+    if (!this.snapshots?.enabled) return;
+    const ok = await this.snapshots.remove(roomId);
+    if (ok || this.rooms.has(roomId)) {
+      this.pendingRemovals.delete(roomId);
+      return;
+    }
+    this.pendingRemovals.add(roomId);
+    if (retry) this.scheduleRetry();
+  }
+
+  private markDirty(roomId: Id): void {
+    if (!this.snapshots?.enabled || !this.rooms.has(roomId)) return;
+    this.dirty.add(roomId);
+    if (this.flushScheduled) return;
+    this.flushScheduled = true;
+    setImmediate(() => void this.flush());
+  }
+
+  private async flush(): Promise<void> {
+    this.flushScheduled = false;
+    if (!this.snapshots?.enabled) return;
+    const ids = Array.from(this.dirty);
+    this.dirty.clear();
+    await Promise.all(
+      ids.map(async (id) => {
+        const room = this.rooms.get(id);
+        if (!room) return;
+        const ok = await this.snapshots!.save(id, serializeRoom(room));
+        if (!ok) {
+          // 저장 실패: 다음 변경이 없어도 다시 쓴다(리뷰 S8)
+          if (this.rooms.has(id)) this.dirty.add(id);
+          this.scheduleRetry();
+        } else if (!this.rooms.has(id)) {
+          // 저장하는 동안 방이 지워졌다: 방금 쓴 키를 다시 지운다
+          await this.removeSnapshot(id);
+        }
+      }),
+    );
+  }
+
+  /** 단계 전이 시작. 이미 진행 중이면 false */
+  beginTransition(roomId: Id): boolean {
+    if (this.transitioning.has(roomId)) return false;
+    this.transitioning.add(roomId);
+    return true;
+  }
+
+  endTransition(roomId: Id): void {
+    this.transitioning.delete(roomId);
+  }
+
+  isTransitioning(roomId: Id): boolean {
+    return this.transitioning.has(roomId);
+  }
+
+  /** 전원 준비 뒤 3초 카운트다운 중 */
+  isCountingDown(roomId: Id): boolean {
+    return this.rooms.get(roomId)?.timeout !== undefined;
+  }
+
+  /**
+   * 확정값을 계산한 뒤(카운트다운)부터 다음 단계로 넘어갈 때까지(Spring 저장 대기 포함)는
+   * 표·선택을 바꾸지 못하게 한다. 판정·확정·저장이 같은 표를 보게 하기 위해서다.
+   */
+  isLocked(roomId: Id): boolean {
+    return this.isTransitioning(roomId) || this.isCountingDown(roomId);
+  }
+
   /**
    * 방 생성 또는 기존 방 반환
    */
   ensureRoom(roomId: string): RoomStore {
     let room = this.rooms.get(roomId);
+    if (room) return room;
 
     room = {
       roomId,
@@ -38,6 +390,8 @@ export class RoomStoreService {
       recentMenu: new Map(),
       chat: [],
       final: {
+        date: '',
+        time: '',
         location: undefined,
         excludeMenu: undefined,
         menu: undefined,
@@ -47,6 +401,9 @@ export class RoomStoreService {
     };
 
     this.rooms.set(roomId, room);
+    // 같은 id 의 옛 방 삭제가 밀려 있으면 취소한다(새 방 저장이 키를 덮는다)
+    this.pendingRemovals.delete(roomId);
+    this.finishedRooms.delete(roomId);
     this.logger.log(
       `Created new room: ${roomId}, stage: ${room.stage} ${JSON.stringify(
         Array.from(room.recentMenu.entries()),
@@ -66,7 +423,14 @@ export class RoomStoreService {
    * 방 삭제
    */
   deleteRoom(roomId: string): boolean {
+    const room = this.rooms.get(roomId);
+    if (room?.timeout) clearTimeout(room.timeout);
     const deleted = this.rooms.delete(roomId);
+    this.lastSeen.delete(roomId);
+    if (this.restoreUncertain) this.deletedDuringRestore.add(roomId);
+    this.dirty.delete(roomId);
+    this.transitioning.delete(roomId);
+    void this.removeSnapshot(roomId);
     if (deleted) {
       this.logger.log(`Deleted room: ${roomId}`);
     }
@@ -79,6 +443,7 @@ export class RoomStoreService {
   bump(room: RoomStore): void {
     room.version += 1;
     room.updatedAt = Date.now();
+    this.markDirty(room.roomId);
   }
 
   /**
@@ -176,12 +541,14 @@ export class RoomStoreService {
     return room.stage;
   }
 
-  getStageState(roomId: string): any {
+  /** 현재 단계 상태를 다시 보내게 한다. target(소켓 id)이 있으면 그 소켓에만 간다 */
+  getStageState(roomId: string, target?: string): void {
     const room = this.rooms.get(roomId);
     if (!room) return;
     this.eventEmitter.emit('request-initial-state', {
       roomId,
       stage: room.stage,
+      target,
     });
   }
   /**
@@ -214,14 +581,22 @@ export class RoomStoreService {
     roomId: string,
     userId: string,
     isReady: boolean,
-  ): void {
+  ): boolean {
     const room = this.rooms.get(roomId);
-    if (!room) return;
+    if (!room) return false;
+    // 단계 전이(Spring 저장 대기) 중에는 준비를 바꿀 수 없다. 카운트다운 중 준비 해제는 허용한다(취소).
+    if (this.transitioning.has(roomId)) return false;
+    const participant = room.participants.get(userId);
+    if (!participant) return false;
+    // 이미 같은 상태면 아무것도 바꾸지 않는다. 준비한 사람이 다시 보내도 카운트다운이 처음부터 다시 돌지 않는다(재리뷰 R2-12)
+    if (participant.ready === isReady) return true;
     if (room.timeout) {
       clearTimeout(room.timeout);
+      room.timeout = undefined;
+      // 카운트다운이 취소되면 모두 준비했을 때 계산한 확정값을 남기지 않는다.
+      // 다음에 모두 준비하면 다시 계산한다(재리뷰 V1-1)
+      clearUndecidedFinal(room, room.stage);
     }
-    const participant = room.participants.get(userId);
-    if (!participant) return;
     participant.ready = isReady;
     this.bump(room);
     const readyCount = this.getParticipantReadyCount(roomId);
@@ -232,6 +607,7 @@ export class RoomStoreService {
         stage: room.stage,
       });
       room.timeout = setTimeout(() => {
+        room.timeout = undefined;
         const afterReadyCount = this.getParticipantReadyCount(roomId);
         if (afterReadyCount === room.participants.size) {
           this.eventEmitter.emit('ready-state-completed', {
@@ -241,6 +617,7 @@ export class RoomStoreService {
         }
       }, 3000);
     }
+    return true;
   }
 
   /**
@@ -289,23 +666,60 @@ export class RoomStoreService {
     return this.rooms;
   }
 
+  /** 소켓이 방에 붙었다 */
+  noteConnected(roomId: Id): void {
+    this.connections.set(roomId, (this.connections.get(roomId) ?? 0) + 1);
+    this.lastSeen.set(roomId, Date.now());
+  }
+
+  /** 소켓이 방에서 끊겼다 */
+  noteDisconnected(roomId: Id): void {
+    const n = (this.connections.get(roomId) ?? 0) - 1;
+    if (n > 0) this.connections.set(roomId, n);
+    else this.connections.delete(roomId);
+    // 이미 지워진 방이면 기록을 남기지 않는다. 정리는 남아 있는 방만 돈다
+    if (this.rooms.has(roomId)) this.lastSeen.set(roomId, Date.now());
+    else this.lastSeen.delete(roomId);
+  }
+
+  getConnectionCount(roomId: Id): number {
+    return this.connections.get(roomId) ?? 0;
+  }
+
+  private startSweep(): void {
+    if (this.sweepTimer || this.destroying) return;
+    this.sweepTimer = setInterval(
+      () => this.cleanupInactiveRooms(),
+      this.sweepIntervalMs,
+    );
+    this.sweepTimer.unref();
+  }
+
   /**
-   * 비활성 방 정리 (메모리 관리용)
+   * 아무도 연결돼 있지 않고 오래 조용한 방을 지운다(메모리 관리용).
+   * - finish(저장 끝남): 마지막 사람이 탭을 닫고 finishedIdleMs 가 지나면 끝난 방으로 기록하고 지운다.
+   *   늦게 다시 들어온 참여자는 Forbidden 대신 room-finished 를 받는다.
+   * - 그 밖의 단계: activeIdleMs(기본 3일, 스냅샷 보관 기간과 같음) 동안 아무도 없으면 지운다.
+   * 복원 중에는 지우지 않는다.
    */
-  cleanupInactiveRooms(maxInactiveMinutes: number = 60): number {
-    const now = Date.now();
-    const cutoffTime = now - maxInactiveMinutes * 60 * 1000;
-    let cleanedCount = 0;
-
-    for (const [roomId, room] of this.rooms.entries()) {
-      if (room.updatedAt < cutoffTime && room.participants.size === 0) {
-        this.rooms.delete(roomId);
-        cleanedCount++;
-        this.logger.log(`Cleaned up inactive room: ${roomId}`);
-      }
+  cleanupInactiveRooms(now = Date.now()): number {
+    if (this.restoreUncertain || this.destroying) return 0;
+    let cleaned = 0;
+    for (const [roomId, room] of Array.from(this.rooms.entries())) {
+      if (this.getConnectionCount(roomId) > 0) continue;
+      if (this.transitioning.has(roomId) || room.timeout) continue;
+      const last = Math.max(room.updatedAt, this.lastSeen.get(roomId) ?? 0);
+      const finished = room.stage === 'finish';
+      const ttl = finished ? this.finishedIdleMs : this.activeIdleMs;
+      if (now - last < ttl) continue;
+      if (finished) this.markFinished(roomId);
+      this.deleteRoom(roomId);
+      cleaned++;
+      this.logger.log(
+        `Cleaned up inactive room ${roomId} (stage ${room.stage}, idle ${Math.round((now - last) / 1000)}s)`,
+      );
     }
-
-    return cleanedCount;
+    return cleaned;
   }
 
   /**
@@ -320,6 +734,7 @@ export class RoomStoreService {
     room.updatedAt = Date.now();
     room.participants.clear();
     room.chat = [];
+    this.markDirty(roomId);
 
     this.logger.log(`Room ${roomId} reset`);
   }
@@ -331,15 +746,163 @@ export class RoomStoreService {
     return this.eventEmitter;
   }
 
+  /** 서버 쪽 사정으로 방을 닫는다(결과 저장 409 data 없음 등). 해산 이벤트 후 삭제 */
+  closeRoom(roomId: string, reason: string): void {
+    if (!this.rooms.has(roomId)) return;
+    this.eventEmitter.emit('room-dissolved', { roomId, reason });
+    this.deleteRoom(roomId);
+  }
+
+  /**
+   * Spring 의 참여 취소 알림(contracts/participation-cancel.md §3).
+   * dissolve=false: 그 사용자를 명단·투표·선택에서 빼고 모두의 준비를 푼다.
+   * dissolve=true: 방을 지운다(스냅샷 포함). 같은 id 로 다시 시드가 오면 새 방이 된다.
+   * 방이 없으면 아무것도 하지 않는다(멱등). 알림은 이벤트로 내보내 게이트웨이가 방송한다.
+   */
+  leaveRoom(
+    roomId: string,
+    userId: string,
+    dissolve: boolean,
+  ): 'left' | 'dissolved' | 'noop' {
+    const room = this.rooms.get(roomId);
+    if (!room) {
+      // 메모리에 없어도(복원 실패 등) 스냅샷이 남아 있을 수 있다. 다음 재시작에 되살아나지 않게 지운다(리뷰 S3)
+      if (dissolve) {
+        if (this.restoreUncertain) this.deletedDuringRestore.add(roomId);
+        void this.removeSnapshot(roomId);
+      }
+      return 'noop';
+    }
+    if (dissolve) {
+      this.eventEmitter.emit('room-dissolved', {
+        roomId,
+        reason: 'participant-left',
+        userId,
+      });
+      this.deleteRoom(roomId);
+      return 'dissolved';
+    }
+    if (!room.participants.has(userId)) {
+      // 그 사람을 넣는 시드보다 나가기가 먼저 왔다. 늦게 온 시드가 넣지 않게 남긴다(FU-11)
+      (room.departed ??= new Map()).set(userId, Date.now());
+      return 'noop';
+    }
+    room.participants.delete(userId);
+    (room.departed ??= new Map()).set(userId, Date.now());
+    if (room.timeout) {
+      clearTimeout(room.timeout);
+      // 카운트다운 중에 나가 표가 바뀌면 그때 계산한 확정값은 맞지 않는다(재리뷰 N2)
+      clearUndecidedFinal(room, room.stage);
+    }
+    room.timeout = undefined;
+    room.location?.votes.forEach((set) => set.delete(userId));
+    room.menu?.menuPerUserSelections.forEach((set) => set.delete(userId));
+    room.restaurant?.restaurantUserList.delete(userId);
+    room.excludeMenu?.userExclusions.delete(userId);
+    room.date?.pickedByUser.delete(userId);
+    room.time?.pickedByUser.delete(userId);
+    room.recentMenu.delete(userId);
+    for (const p of room.participants.values()) p.ready = false;
+    this.bump(room);
+    this.logger.log(`User ${userId} left room ${roomId} (by Spring)`);
+    this.eventEmitter.emit('room-participant-left', { roomId, userId });
+    return 'left';
+  }
+
+  /**
+   * 권위 시드(Spring 입장 API 가 DB 참여자 목록으로 보낸 시드)에 없는 참가자를 뺀다(리뷰 S2).
+   * 나가기 알림이 유실됐거나 재시작 복원으로 나간 사람이 돌아온 경우를 바로잡는다.
+   * 정리 방식은 나가기 알림(dissolve:false)과 같다. 이벤트 경로의 시드는 커밋 전 발행일 수 있어 권위가 없다.
+   */
+  private dropMissingParticipants(
+    roomId: string,
+    participants: Array<{ userId: string }>,
+  ): void {
+    const keep = new Set((participants ?? []).map((p) => p?.userId));
+    if (keep.size === 0) return;
+    const room = this.rooms.get(roomId);
+    if (!room) return;
+    for (const uid of Array.from(room.participants.keys()))
+      if (!keep.has(uid)) {
+        this.logger.log(
+          `Room ${roomId} authoritative seed dropped participant ${uid}`,
+        );
+        this.leaveRoom(roomId, uid, false);
+      }
+  }
+
+  /**
+   * 이미 있는 방에 다시 시드가 오면(완료 이벤트 재전달, 입장 API) 진행 상태는 그대로 두고
+   * 빠진 참가자만 더한다. Spring 이 커밋 전에 완료 이벤트를 발행해 마지막 참가자가
+   * 빠진 명단으로 방이 먼저 만들어지는 경우를 입장 API 가 바로잡는다.
+   */
+  private mergeParticipants(
+    roomId: string,
+    participants: Array<{
+      userId: string;
+      username: string;
+      userProfileImageURL?: string;
+    }>,
+    recentMenu: Array<
+      { userId: string; menu: MenuRecommendation[] } & MemberTaste
+    >,
+  ): void {
+    const room = this.rooms.get(roomId);
+    if (!room) return;
+    const added: string[] = [];
+    const now = Date.now();
+    for (const [uid, at] of room.departed ?? [])
+      if (now - at > this.departedWindowMs) room.departed!.delete(uid);
+    for (const p of participants ?? []) {
+      if (!p?.userId || room.participants.has(p.userId)) continue;
+      if (room.departed?.has(p.userId)) {
+        // 나가기 알림보다 늦게 도착한 시드(입장 API 가 나가기 전에 읽은 명단)다(재리뷰 R2-5)
+        this.logger.log(
+          `Room ${roomId} seed skipped participant ${p.userId} who just left`,
+        );
+        continue;
+      }
+      room.participants.set(p.userId, {
+        userId: p.userId,
+        username: p.username,
+        userProfileImageURL: p.userProfileImageURL ?? '',
+        ready: false,
+      });
+      added.push(p.userId);
+    }
+    for (const r of recentMenu ?? [])
+      if (r?.userId && !room.recentMenu.has(r.userId))
+        room.recentMenu.set(r.userId, r.menu);
+    const tastesChanged = setTastes(room, recentMenu, false);
+    if (added.length === 0) {
+      // 명단은 같아도 취향이 새로 왔으면 저장한다(예전 Spring 이 만든 방에 새 Spring 이 다시 시드)
+      if (tastesChanged) this.bump(room);
+      return;
+    }
+    this.bump(room);
+    this.logger.log(
+      `Room ${roomId} re-seeded: added participant(s) ${added.join(',')}`,
+    );
+  }
+
   /**
    * 외부 API로부터 전달받은 Announcement 초기 데이터로 룸 시드
    */
-  seedFromAnnouncement(roomId: string, dto: AnnouncementRequestDto): void {
-    let room = this.rooms.get(roomId);
-    if (!room) {
-      room = this.ensureRoom(roomId);
-      this.rooms.set(roomId, room);
+  seedFromAnnouncement(
+    roomId: string,
+    dto: AnnouncementRequestDto,
+    authoritative = false,
+  ): void {
+    if (this.rooms.has(roomId)) {
+      if (authoritative || dto.authoritative === true)
+        this.dropMissingParticipants(roomId, dto.participants);
+      return this.mergeParticipants(
+        roomId,
+        dto.participants.map((p) => ({ ...p, username: p.userName })),
+        dto.recentMenu,
+      );
     }
+    const room = this.ensureRoom(roomId);
     room.locationInitial = dto.location;
     room.meetingAt = dto.meetingAt;
     // 참가자 세팅 (announcement: userName)
@@ -356,26 +919,35 @@ export class RoomStoreService {
     );
     // 최근 메뉴 세팅
     room.recentMenu = new Map(dto.recentMenu.map((r) => [r.userId, r.menu]));
+    setTastes(room, dto.recentMenu, true);
     this.bump(room);
-    console.log(room);
   }
 
   /**
    * 외부 API로부터 전달받은 Invitation 초기 데이터로 룸 시드
    */
-  seedFromInvitation(roomId: string, dto: InvitationRequestDto): void {
-    let room = this.rooms.get(roomId);
-    if (!room) {
-      room = this.ensureRoom(roomId);
-      this.rooms.set(roomId, room);
+  seedFromInvitation(
+    roomId: string,
+    dto: InvitationRequestDto,
+    authoritative = false,
+  ): void {
+    if (this.rooms.has(roomId)) {
+      if (authoritative || dto.authoritative === true)
+        this.dropMissingParticipants(roomId, dto.participants);
+      return this.mergeParticipants(
+        roomId,
+        dto.participants.map((p) => ({ ...p, username: nameOf(p) })),
+        dto.recentMenu,
+      );
     }
-    // 참가자 세팅 (invitation: username)
+    const room = this.ensureRoom(roomId);
+    // 참가자 세팅. Spring 은 공고와 같은 모양(userName)으로 보낸다
     room.participants = new Map(
       dto.participants.map((p) => [
         p.userId,
         {
           userId: p.userId,
-          username: p.username,
+          username: nameOf(p),
           userProfileImageURL: p.userProfileImageURL ?? '',
           ready: false,
         },
@@ -383,6 +955,37 @@ export class RoomStoreService {
     );
     // 최근 메뉴 세팅
     room.recentMenu = new Map(dto.recentMenu.map((r) => [r.userId, r.menu]));
+    setTastes(room, dto.recentMenu, true);
     this.bump(room);
   }
+}
+
+/**
+ * 시드의 참여자별 취향을 방에 담는다. 취향 필드가 하나도 없으면(예전 Spring) 담지 않는다.
+ * replace 면 통째로 바꾸고, 아니면 보낸 사람 것만 새 값으로 바꾼다. 바뀐 것이 있으면 true.
+ */
+function setTastes(
+  room: RoomStore,
+  items: Array<{ userId: string } & MemberTaste> | undefined,
+  replace: boolean,
+): boolean {
+  const before = JSON.stringify(Array.from(room.tastes?.entries() ?? []));
+  if (replace || !room.tastes) room.tastes = new Map();
+  const list = (v: unknown) =>
+    Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  for (const r of items ?? []) {
+    if (!r?.userId) continue;
+    const t: MemberTaste = {
+      likes: list(r.likes),
+      dislikes: list(r.dislikes),
+      allergies: list(r.allergies),
+      customAllergies: list(r.customAllergies),
+    };
+    const any = [t.likes, t.dislikes, t.allergies, t.customAllergies].some(
+      (v) => (v ?? []).length > 0,
+    );
+    if (any) room.tastes.set(r.userId, t);
+    else if ('likes' in r || 'allergies' in r) room.tastes.delete(r.userId); // 새 Spring 이 빈 취향을 보냄
+  }
+  return JSON.stringify(Array.from(room.tastes.entries())) !== before;
 }

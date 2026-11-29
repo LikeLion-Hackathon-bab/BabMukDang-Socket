@@ -12,7 +12,39 @@ import {
 } from 'src/domain/common/types/stage';
 import { ReadyStateDto } from '../dto/request.dto';
 import { FinalState } from '../types/room.type';
-import { ServerService } from '../services/server.service';
+import {
+  classifySaveError,
+  MeetingSaveError,
+  type MeetingSaveFailReason,
+  RoomClosedError,
+  ServerService,
+} from '../services/server.service';
+import {
+  fromOffsetDateTime,
+  toKstOffsetDateTime,
+} from '../services/meeting-time';
+import type { Restaurant } from 'src/domain/restaurant/types/restaurant.type';
+import type { LocationCandidate } from 'src/domain/location/types/location.type';
+import {
+  checkStageOutcome,
+  clearUndecidedFinal,
+  type StageRetry,
+} from '../services/stage-outcome';
+
+/** Spring 결과 저장이 받는 이름(앞뒤 공백 제외 1–255자). 아니면 undefined */
+export function validName(v: unknown): string | undefined {
+  if (typeof v !== 'string') return undefined;
+  const t = v.trim();
+  return t.length >= 1 && t.length <= 255 ? t : undefined;
+}
+
+/** meeting-save-failed 의 사용자 안내 문구 */
+const SAVE_FAIL_MESSAGE: Record<MeetingSaveFailReason, string> = {
+  timeout: '저장 응답이 늦어요. 잠시 뒤 다시 준비해 주세요.',
+  server: '밥약을 저장하지 못했어요. 잠시 뒤 다시 준비해 주세요.',
+  incomplete: '아직 정해지지 않은 항목이 있어요. 확인하고 다시 준비해 주세요.',
+  rejected: '지금은 밥약을 저장할 수 없어요. 잠시 후 다시 시도해 주세요.',
+};
 
 @Injectable()
 export class RoomHandlers {
@@ -27,7 +59,14 @@ export class RoomHandlers {
     emitter.on(
       'final-state-response',
       ({ roomId, finalState }: { roomId: string; finalState: FinalState }) => {
-        void this.roomService.getStage(roomId);
+        // 동점·공통 날짜/시간 없음이면 그 단계는 정해지지 않았다. 확정값을 보내지 않는다.
+        // 화면은 stage-changed {reason, message} 만 받는다(검증 16 R-2, contracts/socket-followups.md §6)
+        const room = this.roomService.getRoom(roomId);
+        if (room && checkStageOutcome(room, room.stage)) {
+          // 보내지 않은 값이 방에 남으면 잠금 거부·재접속 응답으로 샌다. 바로 비운다(재리뷰 V1-1)
+          clearUndecidedFinal(room, room.stage);
+          return;
+        }
         server.to(roomId).emit('final-state-response', {
           roomId,
           finalState,
@@ -44,11 +83,19 @@ export class RoomHandlers {
   ) {
     const { isReady } = payload;
 
-    this.roomService.updateParticipantReadyState(
+    const accepted = this.roomService.updateParticipantReadyState(
       roomId,
       userInfo.userId,
       isReady,
     );
+    if (!accepted) {
+      // 저장 대기 중이라 바꾸지 않았다. 보낸 사람 화면을 서버 상태로 되돌린다.
+      client.emit('ready-state-changed', {
+        readyCount: this.roomService.getParticipantReadyCount(roomId),
+        participantCount: this.roomService.getParticipantCount(roomId),
+      });
+      return;
+    }
     this.logger.log(
       `User ${userInfo.userId} ready state changed to ${isReady} in room ${roomId}`,
     );
@@ -67,20 +114,136 @@ export class RoomHandlers {
     //   timestamp: Date.now(),
     // });
   }
+  /**
+   * 카운트다운·단계 전이 중에는 표·선택 변경을 받지 않는다(S1).
+   * 거부했으면 true. 보낸 사람이 화면을 서버 상태로 되돌릴 수 있게 현재 단계 상태를 다시 보낸다.
+   */
+  rejectIfLocked(client: Socket, roomId: string, event?: string): boolean {
+    if (!this.roomService.isLocked(roomId)) return false;
+    this.logger.log(
+      `Rejected ${event ?? 'change'} from ${client.id} in locked room ${roomId}`,
+    );
+    // 거부됐다는 신호와 현재 집계는 보낸 사람에게만 보낸다(재리뷰 R2-8). 전에는 거부마다 방 전체에 방송했다
+    // 모양은 다른 action-rejected 와 같은 {reason, stage, message}(리뷰 608d164 N2)
+    client.emit('action-rejected', {
+      reason: 'locked',
+      stage: this.roomService.getStage(roomId),
+      message: '모두 준비해서 지금은 바꿀 수 없어요.',
+    });
+    this.roomService.getStageState(roomId, client.id);
+    const final = this.roomService.getFinalState(roomId);
+    if (final)
+      client.emit('final-state-response', { roomId, finalState: final });
+    return true;
+  }
+
+  /**
+   * 재접속한 화면은 stage-changed 를 받고 준비를 해제한다. 서버도 맞추고,
+   * 준비였던 사람이면 남은 사람들의 준비 수도 갱신한다(S4·S5).
+   */
+  syncReadyOnReconnect(
+    server: Server,
+    client: Socket,
+    roomId: string,
+    userId: string,
+  ) {
+    const me = this.roomService.getParticipants(roomId).get(userId);
+    // 저장 대기 중이면 준비 해제가 거부된다. 실제로 바뀐 경우에만 방 전체에 알린다(재리뷰 R2-7)
+    const changed =
+      me?.ready === true &&
+      this.roomService.updateParticipantReadyState(roomId, userId, false);
+    const readyState = {
+      readyCount: this.roomService.getParticipantReadyCount(roomId),
+      participantCount: this.roomService.getParticipantCount(roomId),
+    };
+    if (changed) server.to(roomId).emit('ready-state-changed', readyState);
+    else client.emit('ready-state-changed', readyState);
+  }
+
+  /** 참여 취소·방 해산을 방에 알린다 (contracts/room-leave-events.md) */
+  handleRoomLifecycle(server: Server) {
+    const emitter = this.roomService.getEventEmitter();
+    emitter.on(
+      'room-participant-left',
+      ({ roomId, userId }: { roomId: string; userId: string }) => {
+        void server
+          .in(roomId)
+          .fetchSockets()
+          .then((sockets) => {
+            for (const s of sockets)
+              if ((s.data as { userId?: string })?.userId === userId) {
+                s.emit('room-left', { roomId: roomId.split(':')[1] });
+                s.disconnect(true);
+              }
+          })
+          .catch(() => {});
+        const participants = Array.from(
+          this.roomService.getParticipants(roomId).values(),
+        );
+        const room = this.roomService.getRoom(roomId);
+        server.to(roomId).emit('leave-room', participants);
+        // 기존 Client 는 이 응답의 participants 로 명단을 갱신한다(입장 때와 같은 모양)
+        server.to(roomId).emit('initial-state-response', {
+          participants,
+          locationInitial: room?.locationInitial,
+          meetingAt: room?.meetingAt,
+        });
+        server.to(roomId).emit('ready-state-changed', {
+          readyCount: 0,
+          participantCount: participants.length,
+        });
+      },
+    );
+    emitter.on(
+      'room-dissolved',
+      ({ roomId, reason }: { roomId: string; reason: string }) => {
+        server.to(roomId).emit('room-dissolved', {
+          roomId: roomId.split(':')[1],
+          reason,
+          message:
+            reason === 'participant-left'
+              ? '함께하던 친구가 나가서 대기실이 닫혔어요.'
+              : '이 대기실은 더 이상 진행할 수 없어요.',
+        });
+        server.in(roomId).disconnectSockets(true);
+      },
+    );
+  }
+
   handleInitialStateResponse(server: Server) {
     const emitter = this.roomService.getEventEmitter();
+    // 도메인 서비스가 화면에 알릴 일(예: 식당 검색 실패). 방 전체에 action-rejected 모양으로 보낸다
+    emitter.on(
+      'room-notice',
+      ({
+        roomId,
+        reason,
+        stage,
+        message,
+      }: {
+        roomId: string;
+        reason: string;
+        stage: string;
+        message: string;
+      }) => {
+        server.to(roomId).emit('action-rejected', { reason, stage, message });
+      },
+    );
     emitter.on(
       'initial-state-response',
       ({
         roomId,
         stage,
         initialState,
+        target,
       }: {
         roomId: string;
         stage: AnnouncementStage | InvitationStage;
-        initialState: any;
+        initialState: unknown;
+        /** 있으면 그 소켓에만 보낸다(재접속, 잠금 거부). 없으면 방 전체 */
+        target?: string;
       }) => {
-        server.to(roomId).emit('initial-state-response', {
+        server.to(target ?? roomId).emit('initial-state-response', {
           roomId,
           stage,
           initialState,
@@ -90,164 +253,384 @@ export class RoomHandlers {
   }
   // 자동 단계 진행: 모든 참여자가 준비 완료 시 다음 단계로 이동
   handleAutoProgressAnnouncement(server: Server) {
+    this.handleAutoProgress(
+      server,
+      'announcement:',
+      AnnouncementStageMap,
+      (roomId) => this.persistAnnouncementResult(server, roomId),
+    );
+  }
+
+  handleAutoProgressInvitation(server: Server) {
+    this.handleAutoProgress(
+      server,
+      'invitation:',
+      InvitationStageMap,
+      (roomId) => this.persistInvitationResult(server, roomId),
+    );
+  }
+
+  /**
+   * 공고·초대 공통 단계 진행.
+   * - 늦게 온(이미 지난 단계의) 완료와, Spring 저장을 기다리는 동안 겹친 완료는 무시한다.
+   * - finish 로 넘어가기 전에 Spring 저장을 await 한다. 실패하면 단계를 넘기지 않고
+   *   meeting-save-failed 를 보내며 준비를 풀어 다시 시도하게 한다.
+   * - finish 단계에서 모두 준비하면 meeting-saved 후 방을 지운다.
+   */
+  private handleAutoProgress<S extends string>(
+    server: Server,
+    prefix: string,
+    stageMap: Record<S, number>,
+    persist: (roomId: string) => Promise<void>,
+  ) {
     const emitter = this.roomService.getEventEmitter();
+    const finalStageNum = Math.max(...Object.values<number>(stageMap));
+    const progress = async ({
+      roomId,
+      stage,
+    }: {
+      roomId: string;
+      stage: S;
+    }) => {
+      if (!roomId.startsWith(prefix)) return;
+      if (this.roomService.getStage(roomId) !== stage) {
+        this.logger.log(
+          `Ignored stale completion for room ${roomId} (stage ${stage})`,
+        );
+        return;
+      }
+      if (!this.roomService.beginTransition(roomId)) {
+        this.logger.log(
+          `Ignored duplicate completion for room ${roomId} (stage ${stage})`,
+        );
+        return;
+      }
+      const room = this.roomService.getRoom(roomId);
+      try {
+        const current = stageMap[stage];
+        // 판정과 확정값이 같은 시점의 표를 보도록 지금 다시 계산한다(S1)
+        emitter.emit('request-final-state', { roomId, stage });
+        const nextStage = (Object.entries(stageMap) as [S, number][]).find(
+          (entry) => entry[1] === current + 1,
+        )?.[0];
+
+        // F55·F60: 결과가 정해지지 않았으면(동점, 공통 날짜·시간 없음) 다음 단계로 가지 않는다
+        const retry = checkStageOutcome(
+          this.roomService.getRoom(roomId),
+          stage,
+        );
+        if (retry) {
+          this.retryStage(server, roomId, stage, retry);
+          return;
+        }
+        if (current < finalStageNum && nextStage) {
+          if (nextStage === 'finish') {
+            await persist(roomId);
+            // 저장을 기다리는 동안 방이 해산·재생성됐으면 새 방을 건드리지 않는다(S14)
+            if (this.roomService.getRoom(roomId) !== room) return;
+          }
+          this.roomService.setStage(
+            roomId,
+            nextStage as unknown as AnnouncementStage | InvitationStage,
+          );
+          emitter.emit('request-initial-state', { roomId, stage: nextStage });
+          this.roomService.resetParticipantsReadyState(roomId);
+          server.to(roomId).emit('stage-changed', {
+            stage: nextStage,
+            updatedAt: Date.now(),
+          });
+          server.to(roomId).emit('ready-state-changed', {
+            readyCount: this.roomService.getParticipantReadyCount(roomId),
+            participantCount: this.roomService.getParticipantCount(roomId),
+          });
+          server
+            .to(roomId)
+            .emit(
+              'participants',
+              Array.from(this.roomService.getParticipants(roomId).values()),
+            );
+          this.logger.log(
+            `Room ${roomId} auto-progressed from stage ${current} to ${nextStage}`,
+          );
+        } else {
+          this.logger.log(`Room ${roomId} already at final stage ${current}`);
+          server.to(roomId).emit('meeting-saved');
+          // 늦게 재접속한 화면이 Forbidden 대신 'room-finished' 를 받게 한다(재리뷰 R2-6)
+          this.roomService.markFinished(roomId);
+          this.roomService.deleteRoom(roomId);
+        }
+      } catch (error) {
+        if (this.roomService.getRoom(roomId) !== room) return;
+        if (error instanceof RoomClosedError) {
+          // 공고가 다시 모집 중·없음, 초대가 취소됨·없음, 받지 않는 값: 확정이 아니므로 방을 닫는다
+          this.logger.log(
+            `Room ${roomId} closed by Spring (${error.status ?? '-'}): ${error.message}`,
+          );
+          this.roomService.closeRoom(roomId, 'closed-by-server');
+          return;
+        }
+        const failure = classifySaveError(error);
+        this.roomService.resetParticipantsReadyState(roomId);
+        // 이유와 다시 시도할 수 있는지를 함께 보낸다(리뷰 S7, contracts/socket-followups.md §1)
+        server.to(roomId).emit('meeting-save-failed', {
+          reason: failure.reason,
+          message: SAVE_FAIL_MESSAGE[failure.reason],
+          retryable: failure.retryable,
+        });
+        server.to(roomId).emit('ready-state-changed', {
+          readyCount: 0,
+          participantCount: this.roomService.getParticipantCount(roomId),
+        });
+        const line = `Failed to auto progress stage for room ${roomId} (${failure.reason}${
+          failure.status ? ' ' + failure.status : ''
+        }): ${failure.message}`;
+        // 다시 해도 안 되는 실패는 운영자가 봐야 한다. 나머지는 사용자가 다시 시도한다
+        if (failure.retryable) this.logger.warn(line);
+        else this.logger.error(line);
+      } finally {
+        if (this.roomService.getRoom(roomId) === room)
+          this.roomService.endTransition(roomId);
+      }
+    };
     emitter.on(
       'ready-state-completed',
-      ({
-        roomId,
-        stage,
-      }: {
-        roomId: string;
-        stage: AnnouncementStage | InvitationStage;
-      }) => {
-        if (!roomId.startsWith('announcement:')) return;
-        try {
-          const current = AnnouncementStageMap[stage];
-          // TODO: 동점 처리 로직 고려 (예: 특정 도메인의 투표 결과가 동점인 경우 재투표/타이브레이커)
-          const next = current + 1;
-          const nextStage = Object.entries(AnnouncementStageMap).find(
-            (entry) => entry[1] === next,
-          )?.[0] as AnnouncementStage;
-
-          if (current < 7) {
-            this.roomService.setStage(roomId, nextStage);
-            emitter.emit('request-initial-state', {
-              roomId,
-              stage: nextStage,
-            });
-            // 다음 단계로 넘어갈 때 준비 상태 초기화
-            this.roomService.resetParticipantsReadyState(roomId);
-            // 클라이언트에게 단계 변경 및 참여자 상태 방송 (정확한 네임스페이스 서버 사용)
-            server.to(roomId).emit('stage-changed', {
-              stage: nextStage,
-              updatedAt: Date.now(),
-            });
-            server.to(roomId).emit('ready-state-changed', {
-              readyCount: this.roomService.getParticipantReadyCount(roomId),
-              participantCount: this.roomService.getParticipantCount(roomId),
-            });
-            const participants = Array.from(
-              this.roomService.getParticipants(roomId).values(),
-            );
-            server.to(roomId).emit('participants', participants);
-            this.logger.log(
-              `Room ${roomId} auto-progressed from stage ${current} to ${nextStage}`,
-            );
-          } else {
-            this.logger.log(`Room ${roomId} already at final stage ${current}`);
-            console.log(this.roomService.getFinalState(roomId));
-            // todo: 이벤트 방송, 다 나가면 룸 삭제
-            void this.serverService.postAnnouncementResult(roomId, {
-              location:
-                this.roomService.getFinalState(roomId)?.location?.placeName ??
-                '',
-              meetingDate: (() => {
-                const meetingAt = this.roomService.getRoom(roomId)?.meetingAt;
-                return meetingAt
-                  ? new Date(meetingAt).toISOString().split('T')[0]
-                  : '';
-              })(),
-              meetingTime: (() => {
-                const meetingAt = this.roomService.getRoom(roomId)?.meetingAt;
-                return meetingAt
-                  ? new Date(meetingAt).toISOString().split('T')[1]?.slice(0, 5)
-                  : '';
-              })(),
-              author: {
-                name:
-                  this.roomService.getRoom(roomId)?.participants?.[0]?.name ??
-                  '',
-              },
-            });
-            this.roomService.deleteRoom(roomId);
-          }
-        } catch (error) {
-          const errorMessage =
-            error instanceof Error ? error.message : 'Unknown error';
-          this.logger.error(
-            `Failed to auto progress stage for room ${roomId}: ${errorMessage}`,
-          );
-        }
+      (event: { roomId: string; stage: S }) => {
+        void progress(event);
       },
     );
   }
-  handleAutoProgressInvitation(server: Server) {
-    const emitter = this.roomService.getEventEmitter();
-    emitter.on(
-      'ready-state-completed',
-      ({
-        roomId,
-        stage,
-      }: {
-        roomId: string;
-        stage: AnnouncementStage | InvitationStage;
-      }) => {
-        if (!roomId.startsWith('invitation:')) return;
-        try {
-          const current = InvitationStageMap[stage];
-          // TODO: 동점 처리 로직 고려 (예: 특정 도메인의 투표 결과가 동점인 경우 재투표/타이브레이커)
-          const next = current + 1;
-          const nextStage = Object.entries(InvitationStageMap).find(
-            (entry) => entry[1] === next,
-          )?.[0] as InvitationStage;
 
-          if (current < 9) {
-            this.roomService.setStage(roomId, nextStage);
-            emitter.emit('request-initial-state', {
-              roomId,
-              stage: nextStage,
-            });
-            // 다음 단계로 넘어갈 때 준비 상태 초기화
-            this.roomService.resetParticipantsReadyState(roomId);
-            // 클라이언트에게 단계 변경 및 참여자 상태 방송 (정확한 네임스페이스 서버 사용)
-            server.to(roomId).emit('stage-changed', {
-              stage: nextStage,
-              updatedAt: Date.now(),
-            });
-            server.to(roomId).emit('ready-state-changed', {
-              readyCount: this.roomService.getParticipantReadyCount(roomId),
-              participantCount: this.roomService.getParticipantCount(roomId),
-            });
-            const participants = Array.from(
-              this.roomService.getParticipants(roomId).values(),
-            );
-            server.to(roomId).emit('participants', participants);
-            this.logger.log(
-              `Room ${roomId} auto-progressed from stage ${current} to ${nextStage}`,
-            );
-          } else {
-            // 최종 단계에서는 추가 진행 없음. 필요 시 완료 이벤트 방송 가능
-            this.logger.log(`Room ${roomId} already at final stage ${current}`);
-            const finalState = this.roomService.getFinalState(roomId);
-            const finalTime = finalState?.time;
-            let meetingDate = '';
-            let meetingTime = '';
-            if (finalTime) {
-              const dateObj = new Date(finalTime);
-              meetingDate = dateObj.toISOString().split('T')[0];
-              meetingTime =
-                dateObj.toISOString().split('T')[1]?.slice(0, 5) ?? '';
-            }
-            void this.serverService.postInvitationResult(roomId, {
-              location: finalState?.location?.placeName ?? '',
-              meetingDate,
-              meetingTime,
-              author: {
-                name:
-                  this.roomService.getRoom(roomId)?.participants?.[0]?.name ??
-                  '',
-              },
-            });
-            this.roomService.deleteRoom(roomId);
-          }
-        } catch (error) {
-          const errorMessage =
-            error instanceof Error ? error.message : 'Unknown error';
-          this.logger.error(
-            `Failed to auto progress stage for room ${roomId}: ${errorMessage}`,
-          );
-        }
-      },
+  private retryStage(
+    server: Server,
+    roomId: string,
+    stage: string,
+    retry: StageRetry,
+  ) {
+    const room = this.roomService.getRoom(roomId);
+    if (!room) return;
+    if (retry.retryStage === stage) {
+      // 같은 단계 재투표: 동점 첫 후보로 계산된 확정값을 남기지 않는다(후속 리뷰 FU-16)
+      if (stage === 'date') room.final.date = '';
+      else clearUndecidedFinal(room, stage);
+    } else {
+      // 공통 시간 없음 → 날짜부터 다시. 날짜 선택은 남겨 고칠 수 있게, 시간 선택·확정값은 비운다
+      room.time = undefined;
+      room.final.time = '';
+      room.final.date = '';
+      this.roomService.setStage(
+        roomId,
+        retry.retryStage as AnnouncementStage | InvitationStage,
+      );
+    }
+    this.roomService.resetParticipantsReadyState(roomId);
+    this.roomService
+      .getEventEmitter()
+      .emit('request-initial-state', { roomId, stage: retry.retryStage });
+    server.to(roomId).emit('stage-changed', {
+      stage: retry.retryStage,
+      updatedAt: Date.now(),
+      reason: retry.reason,
+      message: retry.message,
+    });
+    server.to(roomId).emit('ready-state-changed', {
+      readyCount: 0,
+      participantCount: this.roomService.getParticipantCount(roomId),
+    });
+    this.logger.log(
+      `Room ${roomId} stays for re-selection at ${retry.retryStage} (${retry.reason} at ${stage})`,
     );
+  }
+
+  /**
+   * Spring 이 이미 다른 값으로 확정했다고 하면(409 data) 그 값을 방 확정값으로 맞춘다.
+   * 같은 이름의 후보가 있으면 그 후보를 통째로 쓴다(리뷰 S6). 같은 이름이 여럿이면 표를 가장 많이
+   * 받은 후보를 쓴다(재리뷰 R2-13). 후보에 없으면 id·주소를 비우고 좌표는 넣지 않는다(재리뷰 R2-9:
+   * 전에는 lat:0,lng:0 이라 지도가 바다를 가리켰다).
+   */
+  private adoptRestaurant(
+    roomId: string,
+    final: FinalState,
+    name: string,
+  ): boolean {
+    const current = final.restaurant as
+      | (Restaurant & { place_name?: string })
+      | undefined;
+    if (current?.name === name) return false;
+    const store = this.roomService.getRoom(roomId)?.restaurant;
+    const same = (store?.initialRestaurants ?? []).filter(
+      (r) => r.name === name,
+    );
+    const votes = (id: string) =>
+      Array.from(store?.restaurantUserList.values() ?? []).filter(
+        (v) => v === id,
+      ).length;
+    const known = same.reduce<Restaurant | undefined>(
+      (best, r) => (!best || votes(r.id) > votes(best.id) ? r : best),
+      undefined,
+    );
+    final.restaurant = {
+      ...(known ?? { id: '' }),
+      name,
+      place_name: name, // 화면은 place_name 으로 표시한다
+    } as unknown as Restaurant;
+    return true;
+  }
+
+  /** 초대 409: 저장된 장소 이름의 후보가 있으면 통째로 쓰고, 없으면 옛 좌표·주소를 남기지 않는다(재리뷰 R2-13) */
+  private adoptLocation(
+    roomId: string,
+    final: FinalState,
+    placeName: string,
+  ): boolean {
+    if (final.location?.placeName === placeName) return false;
+    const store = this.roomService.getRoom(roomId)?.location;
+    const same = Array.from(store?.candidates.values() ?? []).filter(
+      (c) => c.placeName === placeName,
+    );
+    const known = same.reduce<LocationCandidate | undefined>(
+      (best, c) =>
+        !best ||
+        (store?.votes.get(c.id)?.size ?? 0) >
+          (store?.votes.get(best.id)?.size ?? 0)
+          ? c
+          : best,
+      undefined,
+    );
+    // 화면 태그는 address 를 보여 준다. 후보에 없으면 이름을 주소 칸에도 넣는다
+    final.location =
+      known ??
+      ({
+        id: '',
+        placeName,
+        address: placeName,
+      } as unknown as LocationCandidate);
+    return true;
+  }
+
+  /**
+   * 초대 409: 저장된 시각을 방의 날짜·시간 형식에 맞춘다(재리뷰 R2-13).
+   * 날짜는 방이 쓰던 형식('YYYY-MM-DD' 또는 'YY. MM. DD')을 따르고, 시간은 그 시각으로
+   * 시작하는 선택지('HH:mm–HH:mm')가 있으면 그 범위를 쓴다.
+   */
+  private adoptMeetingAt(
+    roomId: string,
+    final: FinalState,
+    storedAt: string,
+  ): boolean {
+    const when = fromOffsetDateTime(storedAt);
+    if (!when) return false;
+    const [yy, mm, dd] = when.date.split('. ');
+    const date = /^\d{4}-\d{2}-\d{2}/.test(final.date ?? '')
+      ? `20${yy}-${mm}-${dd}`
+      : when.date;
+    const picked = Array.from(
+      this.roomService.getRoom(roomId)?.time?.pickedByUser.values() ?? [],
+    ).flat();
+    const range = picked.find((t) =>
+      new RegExp(`^${when.time}\\s*[–-]`).test(t),
+    );
+    final.date = date;
+    // 보낸 시간 범위가 같은 시각으로 시작하면(날짜만 달랐음) 합의된 범위를 그대로 둔다(후속 리뷰 FU-9)
+    if (!new RegExp(`^${when.time}(\\s*[–-]|$)`).test(final.time ?? ''))
+      final.time = range ?? when.time;
+    return true;
+  }
+
+  private async persistAnnouncementResult(server: Server, roomId: string) {
+    const final = this.roomService.getFinalState(roomId);
+    const restaurant = validName(final?.restaurant?.name);
+    if (!final || !restaurant)
+      throw new MeetingSaveError(
+        'incomplete',
+        'A confirmed restaurant is required',
+      );
+    const room = this.roomService.getRoom(roomId);
+    const sent = structuredClone(final.restaurant);
+    const stored = await this.serverService.saveConfirmedRestaurant(
+      roomId.slice('announcement:'.length),
+      restaurant,
+    );
+    // 기다리는 동안 해산·재시드됐으면 옛 값(409 채택값 포함)을 새 방에 방송하지 않는다(재리뷰 R2-1)
+    if (this.roomService.getRoom(roomId) !== room) return;
+    // 보낸 값으로 고정한다. 기다리는 동안 바뀌었으면 Spring 에 저장된 값으로 되돌려 알린다(S1)
+    const drifted = JSON.stringify(final.restaurant) !== JSON.stringify(sent);
+    final.restaurant = sent;
+    if (
+      stored?.restaurant &&
+      this.adoptRestaurant(roomId, final, stored.restaurant)
+    ) {
+      this.logger.log(
+        `Room ${roomId} adopted stored restaurant from Spring (409)`,
+      );
+      server
+        .to(roomId)
+        .emit('final-state-response', { roomId, finalState: final });
+    } else if (drifted) {
+      server
+        .to(roomId)
+        .emit('final-state-response', { roomId, finalState: final });
+    }
+  }
+
+  private async persistInvitationResult(server: Server, roomId: string) {
+    const id = roomId.slice('invitation:'.length);
+    // 숫자가 아닌 초대 id 는 Spring 에 보내도 404/400 이다. 방을 닫는다
+    if (!/^\d+$/.test(id))
+      throw new RoomClosedError(`Invalid invitation id ${id}`, 400);
+    const final = this.roomService.getFinalState(roomId);
+    const meetingAt = toKstOffsetDateTime(final?.date, final?.time);
+    // Spring 은 1–255자만 받는다(400 → 방 닫힘). 보내기 전에 걸러 incomplete 로 다시 고르게 한다(FU-8)
+    const location = validName(final?.location?.placeName);
+    const restaurant = validName(final?.restaurant?.name);
+    if (!final || !meetingAt || !location || !restaurant)
+      throw new MeetingSaveError(
+        'incomplete',
+        `Invitation result is incomplete (meetingAt=${meetingAt}, location=${location}, restaurant=${restaurant})`,
+      );
+    const room = this.roomService.getRoom(roomId);
+    const sent = structuredClone({
+      date: final.date,
+      time: final.time,
+      location: final.location,
+      restaurant: final.restaurant,
+    });
+    const stored = await this.serverService.saveInvitationResult(id, {
+      meetingAt,
+      location,
+      restaurant,
+    });
+    if (this.roomService.getRoom(roomId) !== room) return;
+    // 보낸 값으로 고정한다(S1)
+    let changed =
+      JSON.stringify({
+        date: final.date,
+        time: final.time,
+        location: final.location,
+        restaurant: final.restaurant,
+      }) !== JSON.stringify(sent);
+    Object.assign(final, sent);
+    if (!stored) {
+      if (changed)
+        server
+          .to(roomId)
+          .emit('final-state-response', { roomId, finalState: final });
+      return;
+    }
+    if (stored.restaurant)
+      changed =
+        this.adoptRestaurant(roomId, final, stored.restaurant) || changed;
+    if (stored.location)
+      changed = this.adoptLocation(roomId, final, stored.location) || changed;
+    if (
+      stored.meetingAt &&
+      Date.parse(stored.meetingAt) !== Date.parse(meetingAt)
+    )
+      changed = this.adoptMeetingAt(roomId, final, stored.meetingAt) || changed;
+    if (changed) {
+      this.logger.log(`Room ${roomId} adopted stored result from Spring (409)`);
+      server
+        .to(roomId)
+        .emit('final-state-response', { roomId, finalState: final });
+    }
   }
 }

@@ -2,12 +2,23 @@ import { Injectable, Logger } from '@nestjs/common';
 import { BaseService } from 'src/domain/common/base.service';
 import { Restaurant, RestaurantStore } from '../types/restaurant.type';
 import { RoomStoreService } from 'src/domain/room/services/room.service';
+import type { RoomStore } from 'src/domain/room/types/room.type';
 import { AnnouncementStage } from 'src/domain/common/types/stage';
 import { InvitationStage } from 'src/domain/common/types/stage';
+
+type RestaurantSearchResult = {
+  documents: Array<{ id: string; place_name: string; x: string; y: string }>;
+};
 
 @Injectable()
 export class RestaurantService extends BaseService<RestaurantStore> {
   private readonly logger = new Logger(RestaurantService.name);
+  /** 방별 진행 중인 초기화(Kakao 검색) */
+  private readonly inflight = new Map<string, Promise<RestaurantStore>>();
+  /** 검색 실패를 방 전체에 알렸고 아직 성공하지 못한 방 */
+  private readonly searchFailed = new Set<string>();
+  /** Kakao 검색 시간 제한. 응답이 없으면 실패로 끝내 D2 안내가 나가게 한다(M4) */
+  searchTimeoutMs = 5000;
   constructor(readonly roomStore: RoomStoreService) {
     super(roomStore);
     const eventEmitter = this.roomStore.getEventEmitter();
@@ -31,17 +42,42 @@ export class RestaurantService extends BaseService<RestaurantStore> {
         });
       },
     );
-    eventEmitter.on('request-initial-state', async ({ roomId, stage }) => {
-      if (stage !== 'restaurant') return;
-      eventEmitter.emit('initial-state-response', {
+    eventEmitter.on(
+      'request-initial-state',
+      ({
         roomId,
-        stage: 'restaurant',
-        initialState: {
-          ...(await this.getStepState(roomId)),
-          restaurantUserList: this.getRestaurantUserListSerialized(roomId),
-        },
-      });
-    });
+        stage,
+        target,
+      }: {
+        roomId: string;
+        stage: string;
+        target?: string;
+      }) => {
+        if (stage !== 'restaurant') return;
+        void this.getStepState(roomId)
+          .then((initialState) => {
+            // 검색 실패를 방 전체에 알린 뒤 첫 성공은 방 전체로 보낸다.
+            // 다시 들어온 사람에게만 가면 나머지는 빈 화면에 남는다(재리뷰 V1-2)
+            const toAll = this.searchFailed.delete(roomId);
+            eventEmitter.emit('initial-state-response', {
+              roomId,
+              target: toAll ? undefined : target,
+              stage,
+              initialState: {
+                ...initialState,
+                restaurantUserList:
+                  this.getRestaurantUserListSerialized(roomId),
+              },
+            });
+          })
+          .catch((error: unknown) => {
+            // 실패 안내는 검색을 시작한 쪽이 한 번만 보낸다(initializeStep, 재리뷰 V1-3)
+            this.logger.warn(
+              `Failed to load restaurant choices: ${String(error)}`,
+            );
+          });
+      },
+    );
   }
   async getStepState(roomId: string): Promise<RestaurantStore | undefined> {
     const room = this.roomStore.getRoom(roomId);
@@ -71,9 +107,9 @@ export class RestaurantService extends BaseService<RestaurantStore> {
     if (room.stage !== 'restaurant') {
       this.throwError('Room is not in restaurant stage', roomId);
     }
-    if (!room.restaurant) {
-      room.restaurant = await this.createInitialState(roomId);
-    }
+    if (!room.restaurant) await this.initializeStep(roomId);
+    if (!room.restaurant)
+      this.throwError('Restaurant state not initialized', roomId);
     updateFn(room.restaurant);
     this.roomStore.bump(room);
     return room.restaurant;
@@ -83,8 +119,58 @@ export class RestaurantService extends BaseService<RestaurantStore> {
     if (!room) {
       this.throwError('Room not found', roomId);
     }
-    room.restaurant = await this.createInitialState(roomId);
-    return room.restaurant;
+    // 같은 방의 Kakao 검색이 진행 중이면 그 결과를 같이 쓴다. 단계 진입 직후 재접속하면
+    // 검색이 두 번 돌아 늦게 끝난 쪽이 후보·선택을 덮거나 실패를 방송했다(M3, followups FU-1)
+    let pending = this.inflight.get(roomId);
+    if (!pending) {
+      pending = this.createInitialState(roomId)
+        .then((state) => {
+          if (
+            this.roomStore.getRoom(roomId) === room &&
+            room.stage === 'restaurant' &&
+            !room.restaurant
+          ) {
+            room.restaurant = state;
+            // 재시작 뒤 검색을 다시 하지 않도록 목록도 저장한다(#75)
+            this.roomStore.bump(room);
+          }
+          return room.restaurant ?? state;
+        })
+        .catch((error: unknown) => {
+          this.notifySearchFailed(roomId, room);
+          throw error;
+        })
+        .finally(() => this.inflight.delete(roomId));
+      this.inflight.set(roomId, pending);
+    }
+    return pending;
+  }
+  /**
+   * 검색이 실패해도 화면이 멈추지 않게 빈 후보와 안내를 방 전체에 보낸다(socket-tests D2).
+   * room.restaurant 는 비워 둬서 재접속·다음 요청 때 검색을 다시 한다.
+   */
+  private notifySearchFailed(roomId: string, room: RoomStore) {
+    // 방이 바뀌었거나, 단계가 넘어갔거나, 다른 검색이 이미 성공했으면 알리지 않는다(M3)
+    if (this.roomStore.getRoom(roomId) !== room) return;
+    if (room.stage !== 'restaurant' || room.restaurant) return;
+    this.logger.error(`Restaurant search failed for room ${roomId}`);
+    this.searchFailed.add(roomId);
+    const eventEmitter = this.roomStore.getEventEmitter();
+    eventEmitter.emit('initial-state-response', {
+      roomId,
+      stage: 'restaurant',
+      initialState: {
+        initialRestaurants: [],
+        restaurantUserList: [],
+        searchFailed: true,
+      },
+    });
+    eventEmitter.emit('room-notice', {
+      roomId,
+      reason: 'search-failed',
+      stage: 'restaurant',
+      message: '식당을 불러오지 못했어요. 잠시 뒤 다시 들어와 주세요.',
+    });
   }
   async resetStep(roomId: string): Promise<void> {
     const room = this.roomStore.getRoom(roomId);
@@ -97,7 +183,6 @@ export class RestaurantService extends BaseService<RestaurantStore> {
   validateTransition(
     roomId: string,
     fromStage: AnnouncementStage | InvitationStage,
-    toStage: AnnouncementStage | InvitationStage,
   ): boolean {
     if (fromStage !== 'restaurant') return false;
     return true;
@@ -107,7 +192,7 @@ export class RestaurantService extends BaseService<RestaurantStore> {
     if (!room || room.stage !== 'restaurant') return false;
     return true;
   }
-  validateBusinessRules(roomId: string, action: string, payload: any): boolean {
+  validateBusinessRules(): boolean {
     return true;
   }
 
@@ -123,7 +208,14 @@ export class RestaurantService extends BaseService<RestaurantStore> {
       menuLabel,
       latitude,
       longitude,
-    ).then((res) => res.documents);
+    ).then((res) =>
+      res.documents.map((place) => ({
+        ...place,
+        name: place.place_name,
+        lat: Number(place.y),
+        lng: Number(place.x),
+      })),
+    );
     return {
       initialRestaurants,
       restaurantUserList: new Map(),
@@ -135,37 +227,35 @@ export class RestaurantService extends BaseService<RestaurantStore> {
     latitude?: number,
     longitude?: number,
     address?: string,
-  ): Promise<any> {
-    const url = `https://dapi.kakao.com/v2/local/search/keyword`;
+  ): Promise<RestaurantSearchResult> {
+    const url = new URL(
+      '/v2/local/search/keyword',
+      process.env.KAKAO_LOCAL_BASE_URL ?? 'https://dapi.kakao.com',
+    ).toString();
     const headers = {
       Authorization: `KakaoAK ${process.env.KAKAO_REST_KEY}`,
     };
 
-    const query: any = {
+    const query: Record<string, string> = {
       query: menuLabel || '',
       category_group_code: 'FD6',
-      radius: 10000,
+      radius: '10000',
       sort: 'accuracy',
     };
     if (latitude && longitude) {
-      query.x = longitude;
-      query.y = latitude;
+      query.x = String(longitude);
+      query.y = String(latitude);
     }
     if (address) {
       query.address = address;
     }
-    try {
-      const response = await fetch(
-        `${url}?${new URLSearchParams(Object.entries(query))}`,
-        {
-          method: 'GET',
-          headers,
-        },
-      ).then((res) => res.json());
-      return response;
-    } catch (error) {
-      console.error(error);
-    }
+    const response = await fetch(`${url}?${new URLSearchParams(query)}`, {
+      headers,
+      signal: AbortSignal.timeout(this.searchTimeoutMs),
+    });
+    if (!response.ok)
+      throw new Error(`Restaurant search failed (${response.status})`);
+    return response.json() as Promise<RestaurantSearchResult>;
   }
 
   /**
@@ -185,6 +275,7 @@ export class RestaurantService extends BaseService<RestaurantStore> {
     if (!state) return false;
 
     state.restaurantUserList.set(userId, restaurantId);
+    this.bumpVersion(roomId);
 
     this.logger.log(
       `User ${userId} picked restaurant ${restaurantId} in room ${roomId}`,
@@ -311,7 +402,7 @@ export class RestaurantService extends BaseService<RestaurantStore> {
     if (!room) return undefined;
 
     const votes = new Map<string, number>();
-    state.restaurantUserList.forEach((restaurantId, userId) => {
+    state.restaurantUserList.forEach((restaurantId) => {
       votes.set(restaurantId, (votes.get(restaurantId) || 0) + 1);
     });
     const maxVotesRestaurantId = Array.from(votes.entries()).reduce(

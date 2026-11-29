@@ -32,9 +32,20 @@ export class LocationHandlers {
     roomId: string,
     userInfo: UserInfo,
   ) {
-    const { placeName, lat, lng, address } = payload;
+    const { lat, lng, address } = payload;
+    // 공백뿐이거나 255자를 넘는 이름이 이기면 결과 저장이 거부된다. 처음부터 받지 않는다(후속 리뷰 FU-8)
+    const placeName =
+      typeof payload.placeName === 'string' ? payload.placeName.trim() : '';
+    if (placeName.length < 1 || placeName.length > 255) {
+      client.emit('action-rejected', {
+        reason: 'invalid',
+        stage: this.locationService.roomStore.getStage(roomId),
+        message: '장소 이름은 1–255자로 입력해 주세요.',
+      });
+      return;
+    }
 
-    this.locationService.addCandidate({
+    const { replaced } = this.locationService.addCandidate({
       roomId,
       placeName,
       lat,
@@ -48,6 +59,16 @@ export class LocationHandlers {
     const responseDto: LocationCandidateDto[] =
       this.locationService.getCandidates(roomId);
     this.server.to(roomId).emit('location-candidate-added', responseDto);
+    if (replaced) {
+      // 1인 2개 한도라 마지막 후보를 바꿨다. 넣은 사람에게만 알린다(F48, #54)
+      client.emit('location-candidate-replaced', {
+        removedCandidateId: replaced.id,
+        removedPlaceName: replaced.placeName,
+        placeName,
+        message:
+          '장소 후보는 한 사람당 2개까지예요. 마지막에 넣은 후보를 새 장소로 바꿨어요.',
+      });
+    }
   }
   handleRemoveLocationCandidate(
     client: Socket,
@@ -81,8 +102,7 @@ export class LocationHandlers {
       `User ${userInfo.username} voted for location ${candidateId} in room ${roomId}`,
     );
 
-    const candidates: LocationCandidateDto[] =
-      this.locationService.getCandidates(roomId);
+    const candidates = this.locationService.getCandidatesWithVoters(roomId);
 
     const voteState = this.locationService.getSerializedVoteStates(roomId);
     const responseDto = {
