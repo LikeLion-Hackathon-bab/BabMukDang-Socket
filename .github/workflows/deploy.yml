@@ -14,12 +14,12 @@ permissions:
   id-token: write   # GitHub OIDC -> AWS IAM role (no long-lived AWS keys)
   contents: read
 
-concurrency:
-  group: deploy-prod-socket
-  cancel-in-progress: false
-
 jobs:
   deploy:
+    # 그룹은 job 에 건다. 배포하지 않을 run(다른 브랜치·포크의 CI 완료)이 대기 자리를 차지해 진짜 배포를 밀어내지 않게 하려는 것이다
+    concurrency:
+      group: deploy-prod-socket
+      cancel-in-progress: false
     # main push 의 CI 가 성공했을 때, 또는 main 에서 손으로 돌렸을 때만 배포한다
     if: >-
       (github.event_name == 'workflow_run' &&
@@ -29,7 +29,7 @@ jobs:
        github.event.workflow_run.head_repository.full_name == github.repository) ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
       INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
@@ -61,18 +61,22 @@ jobs:
           set -euo pipefail
           # SSM 으로 서버에서 명령 하나를 돌리고 끝날 때까지 기다린다. 성공이면 0
           ssm_run() {
-            local cmd="$1" cid s
+            local cmd="$1" cid s n=0
             cid=$(aws ssm send-command \
               --instance-ids "$INSTANCE_ID" \
               --document-name AWS-RunShellScript \
               --comment "BabMukDang-Socket ${DEPLOY_SHA::7}" \
               --timeout-seconds 600 \
               --parameters "$(jq -nc --arg c "$cmd" '{commands:[$c],executionTimeout:["1500"]}')" \
-              --query Command.CommandId --output text)
+              --query Command.CommandId --output text) || return 1
+            [ -n "$cid" ] || return 1
             echo "SSM command: $cid ($cmd)"
+            # if/|| 안에서 불리면 set -e 가 꺼지므로 실패와 반복 상한을 직접 처리한다(10초 x 160 = 약 27분)
             while :; do
               s=$(aws ssm get-command-invocation --command-id "$cid" --instance-id "$INSTANCE_ID" --query Status --output text 2>/dev/null || echo Pending)
               case "$s" in Success|Failed|Cancelled|TimedOut) break;; esac
+              n=$((n + 1))
+              [ "$n" -ge 160 ] && { echo "SSM 결과를 기다리다 멈춤"; return 1; }
               sleep 10
             done
             aws ssm get-command-invocation --command-id "$cid" --instance-id "$INSTANCE_ID" \
@@ -80,12 +84,14 @@ jobs:
             echo "SSM status: $s"
             [ "$s" = Success ]
           }
-          # 공개 주소가 200 을 돌려줄 때까지 5초 간격으로 12번 본다
+          # 공개 주소가 응답할 때까지 5초 간격으로 12번 본다.
+          # 앱이 직접 돌려준 응답(2xx~4xx)이면 통과다. 앱이 죽으면 앞단 프록시가 502 를 주거나 연결이 안 된다(000)
           smoke() {
+            local i code
             for i in $(seq 1 12); do
               code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$SMOKE_URL" || true)
               echo "smoke $i: $code"
-              [ "$code" = 200 ] && return 0
+              if [ "$code" -ge 200 ] 2>/dev/null && [ "$code" -lt 500 ]; then return 0; fi
               sleep 5
             done
             return 1
