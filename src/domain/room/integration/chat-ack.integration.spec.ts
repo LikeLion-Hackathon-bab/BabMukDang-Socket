@@ -49,6 +49,7 @@ describe('채팅 ACK·중복 방지·번호', () => {
     clients = [a, b];
     await Promise.all([connected(a), connected(b)]);
     await a.waitFor('chat-messages');
+    expect(await a.waitFor('chat-features')).toEqual({ ack: true, lastSeq: 0 });
 
     const first = await ask<Ack>(a, 'chat-message', {
       text: '안녕',

@@ -187,6 +187,11 @@ export class InvitationGateway
         // 채팅 메시지 전송
         const chatMessages = this.roomService.getChatMessages(roomId);
         client.emit('chat-messages', chatMessages);
+        // 이 서버는 채팅 ack·재전송 중복 방지를 한다. 화면은 이걸 받은 뒤에만 같은 id 로 다시 보낸다
+        client.emit('chat-features', {
+          ack: true,
+          lastSeq: this.roomService.getChatSeq(roomId),
+        });
         // 아무도 없어서 멈췄던 마감 타이머를 다시 건다(남은 사람에게도 알린다)
         this.room.resumeTimerOnConnect(this.server, roomId);
         client.emit('stage-changed', {
