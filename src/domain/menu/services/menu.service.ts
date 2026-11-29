@@ -39,33 +39,48 @@ export class MenuService extends BaseService<MenuStore> {
         });
       },
     );
+    // 리스너가 async 면 EventEmitter 는 Promise 를 버린다. 거부되면 처리되지 않은 거부로 프로세스가 죽을 수 있어 직접 잡는다
     emitter.on(
       'request-initial-state',
-      async ({
-        roomId,
-        stage,
-        target,
-      }: {
+      (payload: {
         roomId: string;
         stage: InvitationStage;
         target?: string;
       }) => {
-        if (stage !== 'menu') return;
-        const state = await this.getStepState(roomId);
-        // 추천을 기다리는 동안 단계가 바뀌었으면 메뉴판을 보내지 않는다(재리뷰 V1-4)
-        if (this.roomStore.getRoom(roomId)?.stage !== 'menu') return;
-        this.logger.log(`Initialized menu state for room ${roomId}`);
-        emitter.emit('initial-state-response', {
-          roomId,
-          target,
-          stage: 'menu',
-          initialState: {
-            availableMenus: state?.availableMenus || [],
-            menuPerUserSelections: this.getAllUserSelectionsSerialized(roomId),
-          },
-        });
+        this.sendInitialState(payload).catch((err: unknown) =>
+          this.logger.error(
+            `Failed to send menu initial state for room ${payload.roomId}: ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          ),
+        );
       },
     );
+  }
+
+  private async sendInitialState({
+    roomId,
+    stage,
+    target,
+  }: {
+    roomId: string;
+    stage: InvitationStage;
+    target?: string;
+  }): Promise<void> {
+    if (stage !== 'menu') return;
+    const state = await this.getStepState(roomId);
+    // 추천을 기다리는 동안 단계가 바뀌었으면 메뉴판을 보내지 않는다(재리뷰 V1-4)
+    if (this.roomStore.getRoom(roomId)?.stage !== 'menu') return;
+    this.logger.log(`Initialized menu state for room ${roomId}`);
+    this.roomStore.getEventEmitter().emit('initial-state-response', {
+      roomId,
+      target,
+      stage: 'menu',
+      initialState: {
+        availableMenus: state?.availableMenus || [],
+        menuPerUserSelections: this.getAllUserSelectionsSerialized(roomId),
+      },
+    });
   }
   /**
    * 상태를 가져옵니다
@@ -190,7 +205,7 @@ export class MenuService extends BaseService<MenuStore> {
     if (state.maxMenusPerUser < 1) return false;
 
     // 사용자별 선택 수가 최대 제한을 초과하지 않는지 확인
-    for (const [menuId, selections] of state.menuPerUserSelections.entries()) {
+    for (const selections of state.menuPerUserSelections.values()) {
       if (selections.size > state.maxMenusPerUser) {
         return false;
       }
@@ -365,34 +380,6 @@ export class MenuService extends BaseService<MenuStore> {
       userSelections.add(userId);
     }
     this.logger.log(`User ${userId} selected menu ${menuId} in room ${roomId}`);
-    return true;
-  }
-
-  /**
-   * 선택 마감 시간을 설정합니다
-   */
-  setSelectionDeadline(roomId: string, deadline: number): boolean {
-    if (deadline <= Date.now()) return false;
-
-    this.updateStepState(roomId, (state) => {
-      state.selectionDeadline = deadline;
-    });
-
-    this.logger.log(`Set selection deadline to ${deadline} in room ${roomId}`);
-    return true;
-  }
-
-  /**
-   * 최대 선택 수를 설정합니다
-   */
-  setMaxMenusPerUser(roomId: string, maxCount: number): boolean {
-    if (maxCount < 1 || maxCount > 10) return false;
-
-    this.updateStepState(roomId, (state) => {
-      state.maxMenusPerUser = maxCount;
-    });
-
-    this.logger.log(`Set max menus per user to ${maxCount} in room ${roomId}`);
     return true;
   }
 
