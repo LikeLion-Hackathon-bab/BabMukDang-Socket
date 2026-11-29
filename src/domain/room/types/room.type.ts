@@ -62,6 +62,8 @@ export interface RoomStore {
   recoordinations?: number;
   /** 마지막으로 준 채팅 번호 */
   chatSeq?: number;
+  /** 마지막 확인 단계에서 마감돼 타이머를 멈춤. 다시 들어와도 새로 걸지 않는다 */
+  timerSettled?: boolean;
 }
 
 export interface ExtendedParticipant extends Participant {

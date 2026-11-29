@@ -320,7 +320,10 @@ export class RoomHandlers {
       client.emit('action-rejected', {
         reason: `recoordinate-${result}`,
         stage: this.roomService.getStage(roomId),
-        message: RECOORDINATE_FAIL_MESSAGE[result],
+        message:
+          result === 'limit'
+            ? `다시 고르기는 대기실마다 ${this.roomService.recoordinateMax}번까지 할 수 있어요.`
+            : RECOORDINATE_FAIL_MESSAGE[result],
       });
       return;
     }
@@ -403,8 +406,11 @@ export class RoomHandlers {
       ({ roomId, stage }: { roomId: string; stage: S; stageSeq: number }) => {
         if (!roomId.startsWith(prefix)) return;
         if (this.roomService.getStage(roomId) !== stage) return;
-        // 모두 준비해 이미 넘어가는 중이면 그쪽이 처리한다
-        if (this.roomService.isLocked(roomId)) return;
+        // 모두 준비해 넘어가는 중이면 그쪽이 처리한다. 준비가 풀려 취소될 수 있으니 잠시 뒤 다시 본다
+        if (this.roomService.isLocked(roomId)) {
+          this.roomService.recheckDeadlineSoon(roomId);
+          return;
+        }
         if (this.roomService.getConnectionCount(roomId) === 0) {
           this.roomService.pauseStageTimer(roomId);
           this.logger.log(`Paused stage timer in empty room ${roomId}`);
@@ -415,7 +421,7 @@ export class RoomHandlers {
           (e) => e[1] === current + 1,
         )?.[0];
         if (next === 'finish') {
-          this.roomService.pauseStageTimer(roomId);
+          this.roomService.settleStageTimer(roomId);
           server.to(roomId).emit('stage-timer', {
             ...this.roomService.getStageTimer(roomId),
             expired: true,

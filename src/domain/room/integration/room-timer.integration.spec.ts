@@ -190,6 +190,45 @@ describe('단계 마감 타이머', () => {
     store.deleteRoom(ROOM);
   });
 
+  it('넘어가는 중(잠금)에 마감되면 잠금이 풀린 뒤 마감을 처리한다', async () => {
+    const { store } = setup();
+    const ROOM = 'announcement:706';
+    seed(store, ROOM, ['1', '2']);
+    store.noteConnected(ROOM);
+    toMenu(store, ROOM);
+    store.getRoom(ROOM)!.menu = menuBoard([['김치찌개', ['1']]]);
+    // 모두 준비해 넘어가는 중이라고 친다(카운트다운이 마감과 겹침)
+    store.beginTransition(ROOM);
+    await sleep(450);
+    expect(store.getStage(ROOM)).toBe('menu');
+    // 준비가 풀려 취소됐다. 멈춰 있지 않고 곧 마감을 처리한다
+    store.endTransition(ROOM);
+    await sleep(1300);
+    expect(store.getStage(ROOM)).toBe('restaurant');
+    expect(store.isPastDeadline(ROOM)).toBe(false);
+    store.deleteRoom(ROOM);
+  });
+
+  it('식당 단계에서 마감돼 멈춘 타이머는 다시 들어와도 새로 걸지 않는다', async () => {
+    const { store, h, sent, server } = setup();
+    const ROOM = 'announcement:707';
+    seed(store, ROOM, ['1', '2']);
+    store.noteConnected(ROOM);
+    store.setStage(ROOM, 'restaurant');
+    store.startStageClock(ROOM);
+    await sleep(450);
+    const notices = () =>
+      sent.filter((s) => s.ev === 'stage-timer' && s.payload.expired).length;
+    expect(notices()).toBe(1);
+    h.resumeTimerOnConnect(server, ROOM);
+    expect(store.getStageTimer(ROOM).deadlineAt).toBeNull();
+    await sleep(450);
+    expect(notices()).toBe(1);
+    // 마감 뒤에도 식당은 다시 고를 수 있다
+    expect(store.isPastDeadline(ROOM)).toBe(false);
+    store.deleteRoom(ROOM);
+  });
+
   it('마감 시각이 지난 표는 타이머 처리 전이라도 받지 않는다', () => {
     const { store, h } = setup(180_000);
     const ROOM = 'announcement:706';
