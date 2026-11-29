@@ -41,6 +41,7 @@ import {
 } from 'src/domain/common/ws-payload';
 import { socketAllowRequest, socketCorsOrigin } from 'src/cors-origins';
 import { WS_MAX_BUFFER } from 'src/domain/common/ws-payload';
+import { WsRateLimiter } from 'src/domain/common/ws-rate-limit';
 
 @WebSocketGateway({
   namespace: '/announcement',
@@ -69,6 +70,7 @@ export class AnnouncementGateway
     private readonly restaurant: RestaurantHandlers,
     private readonly excludeMenu: ExcludeMenuHandlers,
     private readonly room: RoomHandlers,
+    private readonly rateLimiter: WsRateLimiter,
   ) {
     this.roomService.isInvitation = false;
   }
@@ -146,6 +148,12 @@ export class AnnouncementGateway
         // 아무도 안 보는 방을 정리할 때 쓴다(cleanupInactiveRooms)
         this.roomService.noteConnected(roomId);
         (client.data as { counted?: boolean }).counted = true;
+        // 채팅·투표를 끝없이 보내지 못하게 한다. 넘치면 보낸 사람에게 action-rejected(rate-limited)
+        this.rateLimiter.attach(
+          client,
+          () => this.roomService.getStage(roomId),
+          this.logger,
+        );
         // this.roomService.addParticipant(
         //   roomId,
         //   userInfo.userId,

@@ -13,9 +13,11 @@ import { ImageUploadModule } from './domain/image-upload/image-upload.module';
 import { HttpModule } from '@nestjs/axios';
 import { ServerService } from './domain/room/services/server.service';
 import { RoomPersistenceModule } from './domain/room/persistence/room-persistence.module';
+import { WsRateLimitModule } from './domain/common/ws-rate-limit.module';
 @Module({
   imports: [
     RoomPersistenceModule,
+    WsRateLimitModule,
     AnnouncementModule,
     InvitationModule,
     LoggerModule,
