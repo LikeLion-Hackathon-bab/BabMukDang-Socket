@@ -10,7 +10,7 @@ import {
   InvitationStage,
   InvitationStageMap,
 } from 'src/domain/common/types/stage';
-import { ReadyStateDto } from '../dto/request.dto';
+import type { ReadyStateDto } from '../dto/request.dto';
 import { FinalState } from '../types/room.type';
 import {
   classifySaveError,

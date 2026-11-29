@@ -3,6 +3,7 @@ import { WsLogger } from 'src/domain/common/logger/ws-logger.service';
 import { Server, Socket } from 'socket.io';
 import type { UserInfo } from 'src/domain/common/types';
 import { DateService } from '../services/date.service';
+import type { DatePickDto } from '../dto';
 
 @Injectable()
 export class DateHandlers {
@@ -14,7 +15,7 @@ export class DateHandlers {
 
   handlePickDates(
     client: Socket,
-    payload: { dates: string[] },
+    payload: DatePickDto,
     roomId: string,
     userInfo: UserInfo,
   ) {

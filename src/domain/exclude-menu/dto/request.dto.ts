@@ -1,19 +1,7 @@
-import { IsNotEmpty, IsString } from 'class-validator';
+// 화면이 보내는 값의 모양. 실제 검사는 src/domain/common/ws-payload.ts 가 한다
 
-export class ExcludeMenuDto {
-  @IsString()
-  @IsNotEmpty()
+/** exclude-menu. code·label 말고는 저장하지 않는다 */
+export interface ExcludeMenuDto {
   code: string;
-  @IsString()
-  @IsNotEmpty()
   label: string;
-}
-
-export class ExcludeMenuAddDto extends ExcludeMenuDto {}
-export class ExcludeMenuRemoveDto extends ExcludeMenuDto {}
-
-export class SetUserExclusionsDto {
-  @IsNotEmpty()
-  @IsString()
-  exclusionCategorieId: string;
 }

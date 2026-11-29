@@ -1,10 +1,6 @@
-import { IsNotEmpty, IsString } from 'class-validator';
+// 화면이 보내는 값의 모양. 실제 검사는 src/domain/common/ws-payload.ts 가 한다
 
-export class RestaurantActionDto {
-  @IsString()
-  @IsNotEmpty()
+/** pick-restaurant */
+export interface RestaurantActionDto {
   restaurantId: string;
 }
-
-export class RestaurantPickDto extends RestaurantActionDto {}
-export class RestaurantUnpickDto extends RestaurantActionDto {}

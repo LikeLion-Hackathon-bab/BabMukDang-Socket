@@ -2,7 +2,11 @@ import { Injectable } from '@nestjs/common';
 import { WsLogger } from 'src/domain/common/logger/ws-logger.service';
 import { Socket } from 'socket.io';
 import type { UserInfo } from 'src/domain/common/types';
-import { LocationCandidateDto, CandidateIdDto } from '../dto/request.dto';
+import type {
+  AddLocationCandidateDto,
+  CandidateIdDto,
+} from '../dto/request.dto';
+import type { LocationCandidate } from '../types/location.type';
 import { WsRoom, WsUser } from 'src/domain/common/websoket.decorator';
 import { LocationService } from '../services/location.service';
 import { Server } from 'socket.io';
@@ -20,7 +24,7 @@ export class LocationHandlers {
 
   handleAddLocationCandidate(
     client: Socket,
-    payload: LocationCandidateDto,
+    payload: AddLocationCandidateDto,
     roomId: string,
     userInfo: UserInfo,
   ) {
@@ -42,13 +46,14 @@ export class LocationHandlers {
       placeName,
       lat,
       lng,
-      address,
+      // 화면은 주소를 빼고 보낼 수 있다(ws-payload validLocation 도 빈 문자열로 본다)
+      address: address ?? '',
       userId: userInfo.userId,
     });
 
     this.logger.log(`Location candidate added in room ${roomId}: ${placeName}`);
 
-    const responseDto: LocationCandidateDto[] =
+    const responseDto: LocationCandidate[] =
       this.locationService.getCandidates(roomId);
     this.server.to(roomId).emit('location-candidate-added', responseDto);
     if (replaced) {
@@ -74,7 +79,7 @@ export class LocationHandlers {
     this.logger.log(
       `Location candidate ${candidateId} removed by user ${userInfo.userId} in room ${roomId}`,
     );
-    const responseDto: LocationCandidateDto[] =
+    const responseDto: LocationCandidate[] =
       this.locationService.getCandidates(roomId);
 
     // 다른 참여자들에게 후보 제거 알림
