@@ -30,6 +30,8 @@ describe('방 시드의 참여자 음식 취향', () => {
       dislikes: [],
       allergies: ['90020005'],
       customAllergies: [],
+      customLikes: [],
+      customDislikes: [],
     });
     expect(room.tastes?.has('2')).toBe(false);
   });
@@ -49,14 +51,23 @@ describe('방 시드의 참여자 음식 취향', () => {
       ],
       recentMenu: [
         ...dto.recentMenu,
-        { userId: '3', menu: [], customAllergies: ['새우'] },
+        {
+          userId: '3',
+          menu: [],
+          customAllergies: ['새우'],
+          customLikes: ['떡볶이'],
+          customDislikes: ['오이'],
+        },
       ],
     } as never);
     const room = store.getRoom('announcement:1')!;
     expect(room.tastes?.get('3')?.customAllergies).toEqual(['새우']);
+    expect(room.tastes?.get('3')?.customLikes).toEqual(['떡볶이']);
+    expect(room.tastes?.get('3')?.customDislikes).toEqual(['오이']);
     const back = deserializeRoom(serializeRoom(room))!;
     expect(back.tastes?.get('1')?.allergies).toEqual(['90020005']);
     expect(back.tastes?.get('3')?.customAllergies).toEqual(['새우']);
+    expect(back.tastes?.get('3')?.customLikes).toEqual(['떡볶이']);
   });
 
   it('명단이 같아도 새로 온 취향은 저장하고, 있던 사람 취향도 새 값으로 바꾼다', () => {
