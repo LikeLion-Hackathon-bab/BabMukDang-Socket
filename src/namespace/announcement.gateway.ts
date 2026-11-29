@@ -393,23 +393,6 @@ export class AnnouncementGateway
     );
   }
 
-  // @SubscribeMessage('sort-restaurants')
-  // onSortRestaurants(
-  //   @ConnectedSocket() client: Socket,
-  //   @MessageBody() payload: { sortBy: string },
-  //   @WsRoom() roomId: string,
-  // ) {
-  //   return this.restaurant.handleSortRestaurants(client, payload, roomId);
-  // }
-
-  // @SubscribeMessage('filter-restaurants')
-  // onFilterRestaurants(
-  //   @ConnectedSocket() client: Socket,
-  //   @MessageBody() payload: { categories: string[]; priceLevels: string[] },
-  //   @WsRoom() roomId: string,
-  // ) {
-  //   return this.restaurant.handleFilterRestaurants(client, payload, roomId);
-  // }
   /** 모양이 틀린 입력은 처리하지 않고 보낸 사람에게만 거부를 알린다(보안 검토 소켓 입력 검사) */
   private rejectIfInvalid(
     client: Socket,

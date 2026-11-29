@@ -9,19 +9,11 @@ import { Server } from 'socket.io';
 
 @Injectable()
 export class LocationHandlers {
-  //   constructor(private readonly locationStore: LocationStore) {}
-
   constructor(
     private readonly logger: WsLogger,
     private readonly locationService: LocationService,
   ) {}
 
-  // @SubscribeMessage('location-candidate-add')
-  // handleLocationCandidateAdd(
-  //   @ConnectedSocket() client: Socket,
-  //   @MessageBody() payload: LocationCandidateDto,
-  // ) {
-  // }
   server: Server;
 
   // ===== 장소 후보 관련 핸들러 =====
