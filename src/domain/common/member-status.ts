@@ -17,8 +17,8 @@ export type MemberCheck = 'active' | 'revoked' | 'unknown';
 export const REVOKED_CODES: readonly string[] = [
   'MEMBER_SUSPENDED', // 정지(403)
   'MEMBER_WITHDRAWN', // 탈퇴(401)
-  'REQUEST_010', // INVALID_TOKEN: 회원 행이 없음
-  'REQUEST_015', // SESSION_REVOKED: 모든 기기에서 로그아웃
+  'REQUEST_010', // INVALID_TOKEN: 회원 행 없음 등 Spring 이 이 토큰을 받지 않음(서명·클레임 오류 포함)
+  'REQUEST_015', // SESSION_REVOKED: Spring #363(모든 기기 로그아웃) 병합 뒤부터 나온다. 지금 main 에는 없음
 ];
 
 /** 열린 연결을 다시 확인하는 간격 */
@@ -67,9 +67,10 @@ export class MemberStatusChecker {
         headers: { Authorization: `Bearer ${token}` },
         signal: AbortSignal.timeout(this.timeoutMs),
       });
+      const body = await res.text().catch(() => '');
       if (res.status >= 200 && res.status < 300) result = 'active';
       else if (res.status === 401 || res.status === 403) {
-        const code = codeOf(await res.text().catch(() => ''));
+        const code = codeOf(body);
         if (!code || !REVOKED_CODES.includes(code)) return 'unknown';
         result = 'revoked';
       } else return 'unknown';

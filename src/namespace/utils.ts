@@ -115,7 +115,7 @@ export async function admitToRoom(
 }
 
 // ===== 회원 상태 =====
-/** 정지·탈퇴·모든 기기 로그아웃한 회원. Client 는 Unauthorized 를 받으면 토큰을 새로 받으려 하고, 그것도 막혀 로그인 화면으로 간다 */
+/** 정지·탈퇴·모든 기기 로그아웃한 회원. Client 는 'Unauthorized' 로 시작하면 연결 거부로 본다(isDeniedConnectError). 로그아웃은 다음 Spring API 응답(401/403)에서 일어난다 */
 export const MEMBER_NOT_ACTIVE = 'Unauthorized: member not active';
 
 /** Spring 에 회원 상태를 물어본 뒤 방에 넣는다. Spring 이 답하지 않으면 막지 않는다 */
@@ -144,8 +144,9 @@ export function watchMemberStatus(
 ): void {
   const auth = socket.handshake?.auth as Record<string, unknown> | undefined;
   const token = typeof auth?.token === 'string' ? auth.token : undefined;
-  if (!token) return;
+  if (!token || !socket.connected) return;
   const timer = setInterval(() => {
+    if (!socket.connected) return clearInterval(timer);
     void checker.check(token).then((r) => {
       if (r !== 'revoked' || !socket.connected) return;
       socket.emit('session-revoked', {
