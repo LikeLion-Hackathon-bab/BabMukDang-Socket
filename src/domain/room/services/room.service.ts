@@ -980,10 +980,17 @@ function setTastes(
       dislikes: list(r.dislikes),
       allergies: list(r.allergies),
       customAllergies: list(r.customAllergies),
+      customLikes: list(r.customLikes),
+      customDislikes: list(r.customDislikes),
     };
-    const any = [t.likes, t.dislikes, t.allergies, t.customAllergies].some(
-      (v) => (v ?? []).length > 0,
-    );
+    const any = [
+      t.likes,
+      t.dislikes,
+      t.allergies,
+      t.customAllergies,
+      t.customLikes,
+      t.customDislikes,
+    ].some((v) => (v ?? []).length > 0);
     if (any) room.tastes.set(r.userId, t);
     else if ('likes' in r || 'allergies' in r) room.tastes.delete(r.userId); // 새 Spring 이 빈 취향을 보냄
   }
