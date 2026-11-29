@@ -1,7 +1,10 @@
 node_modules
+dist
+coverage
 *.log
 *.md
 .git
+.github
 # 비밀값은 이미지에 넣지 않는다. 실행 때 env_file 로 넘긴다
 .env
 .env.*
