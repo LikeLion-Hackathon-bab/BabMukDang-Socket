@@ -1,7 +1,6 @@
-import { IsOptional, IsString } from 'class-validator';
+// 화면이 보내는 값의 모양. 실제 검사는 src/domain/common/ws-payload.ts 가 한다
 
-export class ChatSendRequestDto {
-  @IsOptional()
-  @IsString()
-  text?: string;
+/** chat-message */
+export interface ChatSendRequestDto {
+  text: string;
 }

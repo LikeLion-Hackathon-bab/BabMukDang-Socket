@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Server, Socket } from 'socket.io';
 import type { UserInfo } from 'src/domain/common/types';
 import { WsLogger } from 'src/domain/common/logger/ws-logger.service';
-import { ExcludeMenuDto } from '../dto/request.dto';
+import type { ExcludeMenuDto } from '../dto/request.dto';
 import { ExcludeMenuService } from '../services/exclude-menu.service';
 
 @Injectable()

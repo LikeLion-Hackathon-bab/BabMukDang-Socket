@@ -29,10 +29,15 @@ import {
 import { WsRoom, WsUser } from 'src/domain/common/websoket.decorator';
 import type { UserInfo } from 'src/domain/common/types';
 import type { ChatSendRequestDto } from 'src/domain/chat/dto';
-import { MenuActionDto } from 'src/domain/menu/dto';
-import { ExcludeMenuDto } from 'src/domain/exclude-menu/dto';
-import { RestaurantActionDto } from 'src/domain/restaurant/dto';
-import { LocationCandidateDto, CandidateIdDto } from 'src/domain/location/dto';
+import type { MenuActionDto } from 'src/domain/menu/dto';
+import type { ExcludeMenuDto } from 'src/domain/exclude-menu/dto';
+import type { RestaurantActionDto } from 'src/domain/restaurant/dto';
+import type {
+  AddLocationCandidateDto,
+  CandidateIdDto,
+} from 'src/domain/location/dto';
+import type { DatePickDto } from 'src/domain/date/dto';
+import type { TimePickDto } from 'src/domain/time/dto';
 
 import {
   rejectInvalid,
@@ -274,7 +279,7 @@ export class InvitationGateway
   @SubscribeMessage('pick-dates')
   onPickDates(
     @ConnectedSocket() client: Socket,
-    @MessageBody() payload: { dates: string[] },
+    @MessageBody() payload: DatePickDto,
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
@@ -288,7 +293,7 @@ export class InvitationGateway
   @SubscribeMessage('pick-times')
   onPickTimes(
     @ConnectedSocket() client: Socket,
-    @MessageBody() payload: { times: string[] },
+    @MessageBody() payload: TimePickDto,
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
@@ -313,7 +318,7 @@ export class InvitationGateway
   @SubscribeMessage('add-location-candidate')
   onAddLocationCandidate(
     @ConnectedSocket() client: Socket,
-    @MessageBody() payload: LocationCandidateDto,
+    @MessageBody() payload: AddLocationCandidateDto,
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
@@ -433,23 +438,6 @@ export class InvitationGateway
     );
   }
 
-  // @SubscribeMessage('sort-restaurants')
-  // onSortRestaurants(
-  //   @ConnectedSocket() client: Socket,
-  //   @MessageBody() payload: { sortBy: string },
-  //   @WsRoom() roomId: string,
-  // ) {
-  //   return this.restaurant.handleSortRestaurants(client, payload, roomId);
-  // }
-
-  // @SubscribeMessage('filter-restaurants')
-  // onFilterRestaurants(
-  //   @ConnectedSocket() client: Socket,
-  //   @MessageBody() payload: { categories: string[]; priceLevels: string[] },
-  //   @WsRoom() roomId: string,
-  // ) {
-  //   return this.restaurant.handleFilterRestaurants(client, payload, roomId);
-  // }
   /** 모양이 틀린 입력은 처리하지 않고 보낸 사람에게만 거부를 알린다(보안 검토 소켓 입력 검사) */
   private rejectIfInvalid(
     client: Socket,
