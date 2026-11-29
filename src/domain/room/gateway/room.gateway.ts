@@ -69,6 +69,25 @@ const EXTEND_FAIL_MESSAGE: Record<
   expired: '시간이 이미 끝났어요.',
 };
 
+/** 재조율 안내에 쓰는 단계 이름(조사 '를'이 붙는다) */
+const RECOORDINATE_LABEL: Record<string, string> = {
+  date: '날짜',
+  'location-vote': '장소',
+  'exclude-menu': '못 먹는 메뉴',
+  menu: '메뉴',
+};
+
+const RECOORDINATE_FAIL_MESSAGE: Record<
+  'no-room' | 'invalid' | 'not-before' | 'locked' | 'limit',
+  string
+> = {
+  'no-room': '대기실을 찾지 못했어요.',
+  invalid: '돌아갈 수 없는 단계예요.',
+  'not-before': '지금보다 앞 단계로만 돌아갈 수 있어요.',
+  locked: '모두 준비해서 지금은 돌아갈 수 없어요.',
+  limit: '다시 고르기는 대기실마다 3번까지 할 수 있어요.',
+};
+
 @Injectable()
 export class RoomHandlers {
   constructor(
@@ -279,6 +298,59 @@ export class RoomHandlers {
       server
         .to(roomId)
         .emit('stage-timer', this.roomService.getStageTimer(roomId));
+  }
+
+  /**
+   * recoordinate: 확정 전에 앞 단계로 돌아가 다시 고른다(E2E-17 재조율).
+   * 돌아가면 단계 번호가 올라 옛 화면의 준비(확정)는 받지 않는다.
+   */
+  handleRecoordinate(
+    server: Server,
+    client: Socket,
+    roomId: string,
+    userInfo: UserInfo,
+    payload: { stage?: unknown; stageSeq?: unknown },
+    order: Record<string, number>,
+  ) {
+    if (this.isStaleSeq(roomId, payload.stageSeq))
+      return this.rejectStale(client, roomId, 'recoordinate');
+    const target = typeof payload.stage === 'string' ? payload.stage : '';
+    const result = this.roomService.recoordinate(roomId, target, order);
+    if (result !== 'ok') {
+      client.emit('action-rejected', {
+        reason: `recoordinate-${result}`,
+        stage: this.roomService.getStage(roomId),
+        message: RECOORDINATE_FAIL_MESSAGE[result],
+      });
+      return;
+    }
+    const name =
+      this.roomService.getParticipants(roomId).get(userInfo.userId)?.username ||
+      userInfo.username ||
+      '';
+    const what = RECOORDINATE_LABEL[target] ?? '앞 단계';
+    this.roomService.startStageClock(roomId);
+    this.roomService
+      .getEventEmitter()
+      .emit('request-initial-state', { roomId, stage: target });
+    server.to(roomId).emit('stage-changed', {
+      stage: target,
+      updatedAt: Date.now(),
+      reason: 'recoordinate',
+      by: name,
+      message: name
+        ? `${name}님이 ${what}를 다시 고르자고 했어요.`
+        : `${what}를 다시 골라요.`,
+      ...this.stageClock(roomId),
+    });
+    server.to(roomId).emit('final-state-response', {
+      roomId,
+      finalState: this.roomService.getFinalState(roomId),
+    });
+    server.to(roomId).emit('ready-state-changed', {
+      readyCount: 0,
+      participantCount: this.roomService.getParticipantCount(roomId),
+    });
   }
 
   /** extend-stage: 지금 단계 마감을 한 번 늘린다 */

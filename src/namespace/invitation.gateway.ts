@@ -57,6 +57,7 @@ import {
 } from 'src/domain/common/ws-payload';
 import { socketAllowRequest, socketCorsOrigin } from 'src/cors-origins';
 import { WS_MAX_BUFFER } from 'src/domain/common/ws-payload';
+import { InvitationStageMap } from 'src/domain/common/types/stage';
 import { WsRateLimiter } from 'src/domain/common/ws-rate-limit';
 
 @WebSocketGateway({
@@ -303,6 +304,24 @@ export class InvitationGateway
       roomId,
       userInfo,
       seqOf(payload),
+    );
+  }
+
+  /** 확정 전에 앞 단계(장소 투표·메뉴 등)로 돌아가 다시 고른다 */
+  @SubscribeMessage('recoordinate')
+  onRecoordinate(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: { stage?: string; stageSeq?: number } | undefined,
+    @WsRoom() roomId: string,
+    @WsUser() userInfo: UserInfo,
+  ) {
+    return this.room.handleRecoordinate(
+      this.server,
+      client,
+      roomId,
+      userInfo,
+      { stage: payload?.stage, stageSeq: seqOf(payload) },
+      InvitationStageMap,
     );
   }
 
