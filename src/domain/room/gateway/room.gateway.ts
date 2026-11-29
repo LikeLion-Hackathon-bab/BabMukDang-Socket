@@ -315,7 +315,12 @@ export class RoomHandlers {
     if (this.isStaleSeq(roomId, payload.stageSeq))
       return this.rejectStale(client, roomId, 'recoordinate');
     const target = typeof payload.stage === 'string' ? payload.stage : '';
-    const result = this.roomService.recoordinate(roomId, target, order);
+    const result = this.roomService.recoordinate(
+      roomId,
+      target,
+      order,
+      userInfo.userId,
+    );
     if (result !== 'ok') {
       client.emit('action-rejected', {
         reason: `recoordinate-${result}`,
@@ -323,7 +328,9 @@ export class RoomHandlers {
         message:
           result === 'limit'
             ? `다시 고르기는 대기실마다 ${this.roomService.recoordinateMax}번까지 할 수 있어요.`
-            : RECOORDINATE_FAIL_MESSAGE[result],
+            : result === 'user-limit'
+              ? `다시 고르기는 한 사람이 ${this.roomService.recoordinatePerUser}번까지 할 수 있어요.`
+              : RECOORDINATE_FAIL_MESSAGE[result],
       });
       return;
     }

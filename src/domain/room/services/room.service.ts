@@ -128,6 +128,8 @@ export class RoomStoreService
   stageRestoreGraceMs = 30_000;
   /** 재조율(앞 단계로 돌아가기)은 방마다 이 횟수까지 */
   recoordinateMax = envSeconds('ROOM_RECOORDINATE_MAX', 3);
+  /** 한 사람이 쓸 수 있는 다시 고르기 횟수. 한 사람이 방 한도를 혼자 다 쓰지 못하게 한다 */
+  recoordinatePerUser = envSeconds('ROOM_RECOORDINATE_PER_USER', 1);
   /** 방별 마감 타이머 핸들(메모리만) */
   private readonly stageTimers = new Map<Id, NodeJS.Timeout>();
 
@@ -586,7 +588,15 @@ export class RoomStoreService
     roomId: Id,
     target: string,
     order: Record<string, number>,
-  ): 'ok' | 'no-room' | 'invalid' | 'not-before' | 'locked' | 'limit' {
+    userId?: Id,
+  ):
+    | 'ok'
+    | 'no-room'
+    | 'invalid'
+    | 'not-before'
+    | 'locked'
+    | 'limit'
+    | 'user-limit' {
     const room = this.rooms.get(roomId);
     if (!room) return 'no-room';
     if (!RECOORDINATE_TARGETS.includes(target) || !(target in order))
@@ -601,6 +611,12 @@ export class RoomStoreService
       return 'not-before';
     if (this.isLocked(roomId)) return 'locked';
     if ((room.recoordinations ?? 0) >= this.recoordinateMax) return 'limit';
+    const byUser = room.recoordinatedBy ?? {};
+    if (
+      userId !== undefined &&
+      (byUser[String(userId)] ?? 0) >= this.recoordinatePerUser
+    )
+      return 'user-limit';
 
     const f = room.final;
     const clearRestaurant = () => {
@@ -637,6 +653,11 @@ export class RoomStoreService
     }
     room.stage = target as AnnouncementStage | InvitationStage;
     room.recoordinations = (room.recoordinations ?? 0) + 1;
+    if (userId !== undefined)
+      room.recoordinatedBy = {
+        ...byUser,
+        [String(userId)]: (byUser[String(userId)] ?? 0) + 1,
+      };
     for (const p of room.participants.values()) p.ready = false;
     this.bump(room);
     this.logger.log(`Room ${roomId} recoordinated back to ${target}`);

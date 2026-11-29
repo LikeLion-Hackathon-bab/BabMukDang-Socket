@@ -221,6 +221,38 @@ describe('재조율', () => {
     store.deleteRoom(ROOM);
   });
 
+  it('한 사람은 한 번만 돌아갈 수 있다(방 한도를 혼자 다 쓰지 못함)', () => {
+    const { store, h, server } = setup();
+    const ROOM = 'announcement:805';
+    roomAtRestaurant(store, ROOM);
+    expect(store.recoordinate(ROOM, 'menu', AnnouncementStageMap, '1')).toBe(
+      'ok',
+    );
+    store.setStage(ROOM, 'restaurant');
+    const { c, sent } = client();
+    h.handleRecoordinate(
+      server,
+      c,
+      ROOM,
+      { userId: '1' } as never,
+      { stage: 'menu' },
+      AnnouncementStageMap,
+    );
+    expect(sent[0].payload).toEqual(
+      expect.objectContaining({
+        reason: 'recoordinate-user-limit',
+        message: '다시 고르기는 한 사람이 1번까지 할 수 있어요.',
+      }),
+    );
+    expect(store.getStage(ROOM)).toBe('restaurant');
+    // 다른 사람은 아직 돌아갈 수 있다. 횟수는 스냅샷에 남는다
+    expect(store.recoordinate(ROOM, 'menu', AnnouncementStageMap, '2')).toBe(
+      'ok',
+    );
+    expect(store.getRoom(ROOM)!.recoordinatedBy).toEqual({ '1': 1, '2': 1 });
+    store.deleteRoom(ROOM);
+  });
+
   it('초대방은 날짜로 돌아가면 날짜 선택과 시간을 지운다', () => {
     const { store } = setup();
     const ROOM = 'invitation:805';
