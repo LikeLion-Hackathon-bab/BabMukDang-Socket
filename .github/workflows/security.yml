@@ -9,6 +9,8 @@ on:
     branches: ['main']
   schedule:
     - cron: '0 18 * * 0' # 매주 월요일 03:00 KST
+  # 머지 큐를 켜고 이 검사를 필수로 두면 큐의 합본에서도 돌아야 한다
+  merge_group:
   workflow_dispatch:
 
 permissions:
@@ -21,7 +23,7 @@ concurrency:
 jobs:
   pr-scan:
     name: deps and secrets
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    if: github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -34,8 +36,8 @@ jobs:
       - name: 비밀값 스캔 (gitleaks)
         env:
           GITLEAKS_VERSION: 8.21.2
-          RANGE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-          RANGE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          RANGE_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          RANGE_HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
@@ -76,7 +78,7 @@ jobs:
 
   codeql:
     name: codeql (${{ matrix.language }})
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
