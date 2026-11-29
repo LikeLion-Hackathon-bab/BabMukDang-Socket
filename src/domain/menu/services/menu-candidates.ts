@@ -95,6 +95,9 @@ export function blockedByAllergy(
   );
 }
 
+/** 한 글자 입력("파")은 파스타·파전까지 걸리므로 두 글자 이상만 이름에서 찾는다(Spring 개인 추천과 같다) */
+export const MIN_NAME_MATCH = 2;
+
 /**
  * 취향 점수. 좋아하는 음식 종류가 맞는 사람 수 - 싫어하는 음식 종류·재료가 맞는 사람 수 x 2.
  * 직접 입력한 좋아하는/못 먹는 음식은 메뉴 이름에 그 글자가 있으면 같은 점수로 센다(사람마다 한 번).
@@ -109,7 +112,9 @@ export function tasteScore(
   const name = label.trim();
   const inName = (words: string[] | undefined) =>
     name.length > 0 &&
-    (words ?? []).some((w) => w.trim().length > 0 && name.includes(w.trim()));
+    (words ?? []).some(
+      (w) => w.trim().length >= MIN_NAME_MATCH && name.includes(w.trim()),
+    );
   let score = 0;
   for (const t of tastes) {
     if (
