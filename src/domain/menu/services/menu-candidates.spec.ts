@@ -167,4 +167,15 @@ describe('메뉴 투표 후보: 식사 메뉴와 참여자 취향', () => {
       '된장찌개',
     ]);
   });
+
+  it('추천이 없고 알레르기가 많아도 기본 메뉴로 6개를 채운다', () => {
+    const out = buildMenuBallot(
+      [],
+      [{ code: '04017001', label: '된장찌개' }],
+      MENU_BALLOT_SIZE,
+      [{ allergies: ['90020001', '90020007', '90020005', '90020006'] }],
+    );
+    expect(out).toHaveLength(MENU_BALLOT_SIZE);
+    expect(out.map((m) => m.label)).not.toContain('된장찌개');
+  });
 });
