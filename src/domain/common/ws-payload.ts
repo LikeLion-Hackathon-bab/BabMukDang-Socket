@@ -104,3 +104,11 @@ export const rejectInvalid = (
 ) => {
   client.emit('action-rejected', { reason: 'invalid', stage, message });
 };
+
+/** 화면이 같이 보낸 단계 번호(stageSeq). 0 이상 정수가 아니면 undefined(옛 화면처럼 본다) */
+export const seqOf = (payload: unknown): number | undefined => {
+  const v = field(payload, 'stageSeq');
+  return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
+    ? v
+    : undefined;
+};

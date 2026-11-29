@@ -34,6 +34,13 @@ import {
   serializeRoom,
 } from '../persistence/room-snapshot.codec';
 /** 초대 시드의 참가자 이름. Spring 은 userName 으로 보낸다(예전 형식 username 도 받는다) */
+/** 환경 변수의 초. 숫자가 아니거나 음수면 기본값 */
+function envSeconds(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === '') return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
 const nameOf = (p: { username?: string; userName?: string }): string =>
   p.userName ?? p.username ?? '';
 
@@ -102,6 +109,17 @@ export class RoomStoreService
     Number(process.env.ROOM_IDLE_MS) ||
     (Number(process.env.ROOM_SNAPSHOT_TTL_SECONDS) || 3 * 24 * 3600) * 1000;
   sweepIntervalMs = 60_000;
+  /**
+   * 단계 마감 타이머 길이(서버 기준). 0 이면 끈다.
+   * 대기(waiting)·완료(finish)에는 걸지 않는다. 대기는 아직 안 들어온 친구가 있을 수 있어 전원 준비로만 시작한다.
+   */
+  stageTimerMs = envSeconds('ROOM_STAGE_TIMER_SECONDS', 180) * 1000;
+  /** 연장 한 번에 늘리는 시간. 단계마다 한 번 */
+  stageExtendMs = envSeconds('ROOM_STAGE_EXTEND_SECONDS', 60) * 1000;
+  /** 재시작으로 되살린 방의 마감이 이보다 가까우면 이만큼으로 늘린다(들어와서 볼 시간) */
+  stageRestoreGraceMs = 30_000;
+  /** 방별 마감 타이머 핸들(메모리만) */
+  private readonly stageTimers = new Map<Id, NodeJS.Timeout>();
 
   constructor(
     private readonly logger: WsLogger,
@@ -168,6 +186,15 @@ export class RoomStoreService
     // 클라이언트도 재연결 시 stage-changed 를 받아 준비를 해제하므로 서버도 맞춘다.
     for (const p of room.participants.values()) p.ready = false;
     this.rooms.set(roomId, room);
+    // 마감 타이머도 프로세스와 함께 사라졌다. 남은 시간으로 다시 건다(너무 짧으면 조금 늘린다)
+    if (room.deadlineAt !== undefined) {
+      const left = Math.max(
+        room.deadlineAt - Date.now(),
+        this.stageRestoreGraceMs,
+      );
+      room.deadlineAt = Date.now() + left;
+      this.scheduleStageTimer(room, left);
+    }
     // 키를 못 읽어 미뤄 둔 나가기를 이제 적용한다(FU-6)
     const leaves = this.pendingLeaves.get(roomId);
     this.pendingLeaves.delete(roomId);
@@ -280,6 +307,8 @@ export class RoomStoreService
     this.sweepTimer = undefined;
     for (const room of this.rooms.values())
       if (room.timeout) clearTimeout(room.timeout);
+    for (const t of this.stageTimers.values()) clearTimeout(t);
+    this.stageTimers.clear();
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
     if (this.restoreTimer) clearTimeout(this.restoreTimer);
@@ -425,6 +454,7 @@ export class RoomStoreService
   deleteRoom(roomId: string): boolean {
     const room = this.rooms.get(roomId);
     if (room?.timeout) clearTimeout(room.timeout);
+    this.clearStageTimer(roomId);
     const deleted = this.rooms.delete(roomId);
     this.lastSeen.delete(roomId);
     if (this.restoreUncertain) this.deletedDuringRestore.add(roomId);
@@ -530,6 +560,153 @@ export class RoomStoreService
     this.bump(room);
     this.logger.log(`Room ${roomId} stage changed to ${stage}`);
     return true;
+  }
+
+  // ===== 단계 마감 타이머 =====
+  /** 마감 타이머를 거는 단계인지 */
+  isTimedStage(stage: string): boolean {
+    return this.stageTimerMs > 0 && stage !== 'waiting' && stage !== 'finish';
+  }
+
+  /**
+   * 새 단계(또는 같은 단계의 새 라운드)를 시작한다. 단계 번호를 올리고 마감 타이머를 새로 건다.
+   * stage-changed 를 보내기 직전에 부른다.
+   */
+  startStageClock(roomId: Id): void {
+    const room = this.rooms.get(roomId);
+    if (!room) return;
+    room.stageSeq = (room.stageSeq ?? 0) + 1;
+    room.extended = false;
+    room.timerSettled = false;
+    this.clearStageTimer(roomId);
+    room.deadlineAt = undefined;
+    if (this.isTimedStage(room.stage)) {
+      room.deadlineAt = Date.now() + this.stageTimerMs;
+      this.scheduleStageTimer(room, this.stageTimerMs);
+    }
+    this.markDirty(roomId);
+  }
+
+  /** 마감 타이머를 멈춘다(아무도 없을 때, 마지막 확인 단계에서 마감됐을 때) */
+  pauseStageTimer(roomId: Id): void {
+    const room = this.rooms.get(roomId);
+    this.clearStageTimer(roomId);
+    if (!room || room.deadlineAt === undefined) return;
+    room.deadlineAt = undefined;
+    this.markDirty(roomId);
+  }
+
+  /** 마지막 확인 단계에서 마감됐다. 타이머를 멈추고, 다시 들어와도 새로 걸지 않는다 */
+  settleStageTimer(roomId: Id): void {
+    const room = this.rooms.get(roomId);
+    this.pauseStageTimer(roomId);
+    if (!room) return;
+    room.timerSettled = true;
+    this.markDirty(roomId);
+  }
+
+  /**
+   * 마감이 됐는데 모두 준비해 넘어가는 중(잠금)이라 처리하지 못했다. 잠시 뒤 다시 본다.
+   * 준비가 풀려 카운트다운이 취소되면 그때 마감을 처리하고, 단계가 넘어갔으면 아무것도 하지 않는다.
+   */
+  recheckDeadlineSoon(roomId: Id, ms = 1000): void {
+    const room = this.rooms.get(roomId);
+    if (!room || room.deadlineAt === undefined) return;
+    this.scheduleStageTimer(room, ms);
+  }
+
+  /** 멈춘 타이머를 다시 건다(누가 다시 들어왔을 때). 새로 걸었으면 true */
+  resumeStageTimer(roomId: Id): boolean {
+    const room = this.rooms.get(roomId);
+    if (!room || room.deadlineAt !== undefined || room.timerSettled)
+      return false;
+    if (!this.isTimedStage(room.stage) || this.isLocked(roomId)) return false;
+    room.deadlineAt = Date.now() + this.stageTimerMs;
+    this.scheduleStageTimer(room, this.stageTimerMs);
+    this.markDirty(roomId);
+    return true;
+  }
+
+  /**
+   * 지금 단계 마감을 한 번 늘린다. 이유가 있으면 그 이유 문자열을 돌려준다.
+   * - no-timer: 타이머가 없는 단계이거나 멈춤
+   * - already-extended: 이 단계에서 이미 늘림
+   * - locked: 모두 준비해 넘어가는 중
+   * - expired: 이미 마감 시각이 지남
+   */
+  extendStage(
+    roomId: Id,
+  ): 'ok' | 'no-timer' | 'already-extended' | 'locked' | 'expired' {
+    const room = this.rooms.get(roomId);
+    if (!room || room.deadlineAt === undefined) return 'no-timer';
+    if (room.extended) return 'already-extended';
+    if (this.isLocked(roomId)) return 'locked';
+    const now = Date.now();
+    if (now >= room.deadlineAt) return 'expired';
+    room.deadlineAt += this.stageExtendMs;
+    room.extended = true;
+    this.scheduleStageTimer(room, room.deadlineAt - now);
+    this.markDirty(roomId);
+    return 'ok';
+  }
+
+  /** 마감 시각이 지났는지(타이머 콜백이 돌기 전이라도 서버 시각으로 본다) */
+  isPastDeadline(roomId: Id, now = Date.now()): boolean {
+    const at = this.rooms.get(roomId)?.deadlineAt;
+    return at !== undefined && now >= at;
+  }
+
+  getStageSeq(roomId: Id): number {
+    return this.rooms.get(roomId)?.stageSeq ?? 0;
+  }
+
+  /** 화면에 보낼 타이머 상태. 남은 시간은 화면이 serverNow 와 제 시계의 차이로 맞춰 계산한다 */
+  getStageTimer(roomId: Id): {
+    stage: string;
+    stageSeq: number;
+    deadlineAt: number | null;
+    serverNow: number;
+    extended: boolean;
+    extendMs: number;
+  } {
+    const room = this.rooms.get(roomId);
+    return {
+      stage: room?.stage ?? 'waiting',
+      stageSeq: room?.stageSeq ?? 0,
+      deadlineAt: room?.deadlineAt ?? null,
+      serverNow: Date.now(),
+      extended: room?.extended === true,
+      extendMs: this.stageExtendMs,
+    };
+  }
+
+  private clearStageTimer(roomId: Id): void {
+    const t = this.stageTimers.get(roomId);
+    if (t) clearTimeout(t);
+    this.stageTimers.delete(roomId);
+  }
+
+  private scheduleStageTimer(room: RoomStore, ms: number): void {
+    this.clearStageTimer(room.roomId);
+    if (this.destroying) return;
+    const { roomId } = room;
+    const seq = room.stageSeq ?? 0;
+    const t = setTimeout(() => {
+      this.stageTimers.delete(roomId);
+      const now = this.rooms.get(roomId);
+      // 그 사이 방이 바뀌었거나(해산·재생성) 단계가 넘어갔으면 아무것도 하지 않는다
+      if (now !== room || (room.stageSeq ?? 0) !== seq) return;
+      if (room.deadlineAt === undefined) return;
+      const left = room.deadlineAt - Date.now();
+      if (left > 0) return this.scheduleStageTimer(room, left);
+      this.eventEmitter.emit('stage-deadline', {
+        roomId,
+        stage: room.stage,
+        stageSeq: seq,
+      });
+    }, ms);
+    t.unref?.();
+    this.stageTimers.set(roomId, t);
   }
 
   /**
