@@ -1,5 +1,5 @@
 /**
- * 후속 PR 리뷰(qa-cloud/review/socket/REPORT.md "후속 PR 리뷰") FU-1, FU-3~FU-9, FU-11, FU-16
+ * 후속 PR 리뷰 FU-1, FU-3~FU-9, FU-11, FU-16
  * 와 검증 16 R-2(동점이면 확정값을 보내지 않음) 회귀 시험.
  */
 import { HttpService } from '@nestjs/axios';

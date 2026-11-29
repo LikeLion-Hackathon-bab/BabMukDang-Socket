@@ -1,6 +1,6 @@
 /**
  * 리뷰 후속(S7, S3-(4), 재리뷰 R2-5 ~ R2-13) 회귀 시험.
- * qa-cloud/review/socket/REPORT.md 의 지적별로 기대값을 단언한다.
+ * 리뷰 지적별로 기대값을 단언한다.
  */
 import { HttpService } from '@nestjs/axios';
 import axios from 'axios';
