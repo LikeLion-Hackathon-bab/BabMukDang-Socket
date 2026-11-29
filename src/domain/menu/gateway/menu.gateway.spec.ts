@@ -34,6 +34,16 @@ describe('pick-menu', () => {
     expect(emit).not.toHaveBeenCalled();
   });
 
+  it('메뉴 코드로 보낸 표는 집계되지 않으므로 받지 않는다', () => {
+    const { selectMenu, emit, pick } = setup();
+    pick('01015003');
+    expect(selectMenu).not.toHaveBeenCalled();
+    expect(emit).toHaveBeenCalledWith(
+      'action-rejected',
+      expect.objectContaining({ reason: 'invalid' }),
+    );
+  });
+
   it('메뉴판에 없는 메뉴는 받지 않고 보낸 사람에게만 알린다', () => {
     const { selectMenu, roomEmit, emit, pick } = setup();
     pick('삼선볶음밥');
