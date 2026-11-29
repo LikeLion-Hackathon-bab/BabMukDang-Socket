@@ -7,6 +7,17 @@ export interface MenuStore {
   selectionDeadline?: number; // 선택 마감 시간 (timestamp)
 }
 
+/**
+ * 참여자 한 명의 음식 취향(Spring 온보딩·프로필 값). 코드는 food_code 의 9001xxxx(음식 종류)·9002xxxx(재료 묶음).
+ * customAllergies 는 직접 입력한 알레르기 글자(예: "새우").
+ */
+export interface MemberTaste {
+  likes?: string[];
+  dislikes?: string[];
+  allergies?: string[];
+  customAllergies?: string[];
+}
+
 export interface MenuRecommendation {
   code: Id;
   label: string;

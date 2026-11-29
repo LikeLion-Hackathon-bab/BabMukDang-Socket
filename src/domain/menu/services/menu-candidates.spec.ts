@@ -113,3 +113,69 @@ describe('메뉴 투표 후보 거르기', () => {
     }
   });
 });
+
+describe('메뉴 투표 후보: 식사 메뉴와 참여자 취향', () => {
+  const rec = [
+    { code: '13011012', label: '단무지' }, // 곁들이
+    { code: '01011001', label: '쌀밥' }, // 곁들이
+    { code: '10011002', label: '새우튀김' }, // 곁들이
+    { code: '02011029', label: '짬뽕' }, // 중식, 갑각류
+    { code: '01016011', label: '연어초밥' }, // 일식, 생선
+    { code: '04017001', label: '된장찌개' },
+    { code: '02011001', label: '간자장' }, // 중식
+    { code: '10012003', label: '돈가스' }, // 일식·분식
+    { code: '06012005', label: '불고기' },
+  ];
+
+  it('반찬·김치·밥 같은 곁들이는 올리지 않는다', () => {
+    const out = buildMenuBallot(rec);
+    const labels = out.map((m) => m.label);
+    expect(labels).not.toContain('단무지');
+    expect(labels).not.toContain('쌀밥');
+    expect(labels).not.toContain('새우튀김');
+    expect(out).toHaveLength(MENU_BALLOT_SIZE);
+  });
+
+  it('한 명이라도 알레르기가 있으면 그 재료 메뉴를 뺀다(직접 입력한 글자 포함)', () => {
+    const out = buildMenuBallot(rec, [], MENU_BALLOT_SIZE, [
+      { allergies: ['90020005'] }, // 갑각류
+      { customAllergies: ['연어'] },
+    ]);
+    const labels = out.map((m) => m.label);
+    expect(labels).not.toContain('짬뽕');
+    expect(labels).not.toContain('연어초밥');
+    // 기본 메뉴로 채울 때도 같은 규칙
+    expect(labels).not.toContain('해물칼국수');
+    expect(labels).not.toContain('연어초밥');
+  });
+
+  it('좋아하는 종류는 위로, 싫어하는 종류는 아래로 보낸다', () => {
+    const out = buildMenuBallot(rec, [], MENU_BALLOT_SIZE, [
+      { likes: ['90010002'], dislikes: ['90010003'] }, // 중식 좋아함, 일식 싫어함
+      { likes: ['90010002'] },
+    ]);
+    const labels = out.map((m) => m.label);
+    expect(labels.slice(0, 2)).toEqual(['짬뽕', '간자장']);
+    expect(labels.indexOf('돈가스')).toBeGreaterThan(labels.indexOf('불고기'));
+  });
+
+  it('취향이 없으면 추천 순서를 그대로 지킨다', () => {
+    const out = buildMenuBallot(rec);
+    expect(out.map((m) => m.label).slice(0, 3)).toEqual([
+      '짬뽕',
+      '연어초밥',
+      '된장찌개',
+    ]);
+  });
+
+  it('추천이 없고 알레르기가 많아도 기본 메뉴로 6개를 채운다', () => {
+    const out = buildMenuBallot(
+      [],
+      [{ code: '04017001', label: '된장찌개' }],
+      MENU_BALLOT_SIZE,
+      [{ allergies: ['90020001', '90020007', '90020005', '90020006'] }],
+    );
+    expect(out).toHaveLength(MENU_BALLOT_SIZE);
+    expect(out.map((m) => m.label)).not.toContain('된장찌개');
+  });
+});
