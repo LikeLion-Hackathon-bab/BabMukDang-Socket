@@ -163,7 +163,9 @@ export class TimeService extends BaseService<TimeStore> {
     if (allRanges.length === 0) return undefined;
 
     // 유저별 문자열 배열을 [startMin, endMin][]로 파싱
-    const parseRange = (r: string): [number, number] | null => {
+    const parseRange = (r: unknown): [number, number] | null => {
+      // 검사 전에 저장된 값이 문자열이 아니어도 계산이 멈추지 않게 건너뛴다
+      if (typeof r !== 'string') return null;
       const [s, e] = r.split(/\s*[–-]\s*/);
       if (!s || !e) return null;
       const [sh, sm] = s.split(':').map((v) => parseInt(v, 10));

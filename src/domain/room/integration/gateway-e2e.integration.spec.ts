@@ -710,4 +710,55 @@ describe('게이트웨이 E2E (socket.io-client 3명)', () => {
     );
     expect(notice.reason).toBe('search-failed');
   });
+  it('(g8) 보안 검토: 숫자·긴 값이 든 이벤트는 거부되고 방은 멈추지 않는다', async () => {
+    const invitationId = '3';
+    await fetch(
+      `http://127.0.0.1:${port}/api/invitation/${invitationId}/leave`,
+      {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'X-Room-Key': QA_ENV.ROOM_RESULT_KEY,
+        },
+        body: JSON.stringify({ userId: users[0], dissolve: true }),
+      },
+    );
+    expect(await seedInvitation(port, invitationId, users)).toBe(201);
+    await join(invitationId, 'invitation');
+    const [a, b] = clients;
+    const rejected = (since: number) =>
+      a.waitFor<{ reason: string }>(
+        'action-rejected',
+        (p) => p?.reason === 'invalid',
+        3000,
+        since,
+      );
+    let since = Date.now();
+    a.socket.emit('chat-message', { text: 'x'.repeat(501) });
+    await rejected(since);
+    await sleep(200);
+    expect(b.of('chat-message')).toHaveLength(0);
+    await allReadyAndAdvance(clients, 'date');
+    since = Date.now();
+    a.socket.emit('pick-dates', { dates: [1, 2] });
+    await rejected(since);
+    emitTogether(clients, 'pick-dates', () => ({ dates: ['2026-12-03'] }));
+    await sleep(200);
+    await allReadyAndAdvance(clients, 'time');
+    since = Date.now();
+    // 전에는 이 값이 저장돼 모두 준비할 때 확정 계산이 예외로 멈췄다
+    a.socket.emit('pick-times', { times: [1] });
+    await rejected(since);
+    emitTogether(clients, 'pick-times', () => ({ times: ['12:00–13:00'] }));
+    await sleep(200);
+    since = Date.now();
+    await allReadyAndAdvance(clients, 'location');
+    const fin = await a.waitFor<{ finalState: Final }>(
+      'final-state-response',
+      (p) => !!p?.finalState?.time,
+      9000,
+      since,
+    );
+    expect(fin.finalState.time).toBeDefined();
+  });
 });
