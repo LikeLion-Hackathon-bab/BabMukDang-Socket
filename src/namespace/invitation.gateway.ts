@@ -54,6 +54,8 @@ import {
   validMenuItem,
   validTimes,
   seqOf,
+  validClientMessageId,
+  afterSeqOf,
 } from 'src/domain/common/ws-payload';
 import { socketAllowRequest, socketCorsOrigin } from 'src/cors-origins';
 import { WS_MAX_BUFFER } from 'src/domain/common/ws-payload';
@@ -368,9 +370,32 @@ export class InvitationGateway
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
-    if (this.rejectIfInvalid(client, roomId, validChatText(payload) === null))
-      return;
-    return this.chat.handleChatMessage(client, payload, roomId, userInfo);
+    const text = validChatText(payload);
+    const clientMessageId = validClientMessageId(payload);
+    // 콜백(ack)을 넘긴 화면은 실패도 바로 알 수 있게 {ok:false} 를 받는다
+    if (
+      this.rejectIfInvalid(
+        client,
+        roomId,
+        text === null || clientMessageId === null,
+      )
+    )
+      return { ok: false, reason: 'invalid' };
+    return this.chat.handleChatMessage(
+      client,
+      { text: text!, clientMessageId: clientMessageId || undefined },
+      roomId,
+      userInfo,
+    );
+  }
+
+  /** 채팅 번호가 건너뛴 화면이 afterSeq 다음 메시지를 받는다(ack 로 돌려줌) */
+  @SubscribeMessage('chat-sync')
+  onChatSync(
+    @MessageBody() payload: { afterSeq?: number } | undefined,
+    @WsRoom() roomId: string,
+  ) {
+    return this.chat.handleChatSync(roomId, afterSeqOf(payload));
   }
 
   // 만날 장소
