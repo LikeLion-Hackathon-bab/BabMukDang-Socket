@@ -157,6 +157,8 @@ export class MenuService extends BaseService<MenuStore> {
             !room.menu
           ) {
             room.menu = initialState;
+            // 재시작 뒤 추천을 다시 받아 메뉴판이 바뀌지 않게 저장한다(#75)
+            this.roomStore.bump(room);
             this.logger.log(`Initialized menu state for room ${roomId}`);
           }
           return room.menu ?? initialState;
@@ -364,6 +366,8 @@ export class MenuService extends BaseService<MenuStore> {
     } else {
       userSelections.add(userId);
     }
+    // 상태를 직접 바꿨으니 스냅샷에도 남긴다(재시작 뒤 선택 유지, #75)
+    this.bumpVersion(roomId);
     this.logger.log(`User ${userId} selected menu ${menuId} in room ${roomId}`);
     return true;
   }
