@@ -726,7 +726,11 @@ export class RoomStoreService
     }
     room.participants.delete(userId);
     (room.departed ??= new Map()).set(userId, Date.now());
-    if (room.timeout) clearTimeout(room.timeout);
+    if (room.timeout) {
+      clearTimeout(room.timeout);
+      // 카운트다운 중에 나가 표가 바뀌면 그때 계산한 확정값은 맞지 않는다(재리뷰 N2)
+      clearUndecidedFinal(room, room.stage);
+    }
     room.timeout = undefined;
     room.location?.votes.forEach((set) => set.delete(userId));
     room.menu?.menuPerUserSelections.forEach((set) => set.delete(userId));
