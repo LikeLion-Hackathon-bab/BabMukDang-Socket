@@ -1,5 +1,4 @@
-import { IsArray, ValidateNested } from 'class-validator';
-import { Type } from 'class-transformer';
+import { IsArray } from 'class-validator';
 import type { MenuRecommendation } from 'src/domain/menu/types/menu.type';
 
 export class ExclusionMenuResponseDto {

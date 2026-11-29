@@ -167,7 +167,7 @@ export class ExcludeMenuService extends BaseService<ExcludeMenuStore> {
     if (state.maxExclusionsPerUser < 0) return false;
 
     // 사용자별 제외 수가 최대 제한을 초과하지 않는지 확인
-    for (const [userId, exclusions] of state.userExclusions.entries()) {
+    for (const exclusions of state.userExclusions.values()) {
       if (exclusions.size > state.maxExclusionsPerUser) {
         return false;
       }
@@ -329,9 +329,7 @@ export class ExcludeMenuService extends BaseService<ExcludeMenuStore> {
     const serializedUserExclusions = Array.from(userExclusions.entries()).map(
       ([userId, exclusions]) => ({
         userId,
-        exclusions: Array.from(exclusions.entries()).map(
-          ([code, menu]) => menu,
-        ),
+        exclusions: Array.from(exclusions.values()),
       }),
     );
     return serializedUserExclusions;
@@ -367,7 +365,7 @@ export class ExcludeMenuService extends BaseService<ExcludeMenuStore> {
   //       state.availableCategories.splice(index, 1);
 
   //       // 사용자 제외 설정에서도 제거
-  //       for (const [userId, exclusions] of state.userExclusions.entries()) {
+  //       for (const exclusions of state.userExclusions.values()) {
   //         exclusions.delete(category);
   //       }
 
