@@ -7,7 +7,10 @@ import {
   IsString,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
-import { MenuRecommendation } from 'src/domain/menu/types/menu.type';
+import {
+  MemberTaste,
+  MenuRecommendation,
+} from 'src/domain/menu/types/menu.type';
 
 //스프링 서버에서 사용하는 DTO
 export class AnnouncementRequestDto {
@@ -31,11 +34,12 @@ export class AnnouncementRequestDto {
   ];
   @IsArray()
   @IsNotEmpty()
+  /** 참여자별 최근 식사와 음식 취향(취향 필드는 없을 수 있다) */
   recentMenu: [
     {
       userId: string;
       menu: MenuRecommendation[];
-    },
+    } & MemberTaste,
   ];
   /** true 면 participants 가 정답 명단이다(입장 API). 없는 참가자는 뺀다. ?authoritative=true 와 같다 */
   @IsOptional()
@@ -61,11 +65,12 @@ export class InvitationRequestDto {
   // participantNames: string[];
   @IsArray()
   @IsNotEmpty()
+  /** 참여자별 최근 식사와 음식 취향(취향 필드는 없을 수 있다) */
   recentMenu: [
     {
       userId: string;
       menu: MenuRecommendation[];
-    },
+    } & MemberTaste,
   ];
   /** true 면 participants 가 정답 명단이다(입장 API). 없는 참가자는 뺀다. ?authoritative=true 와 같다 */
   @IsOptional()
