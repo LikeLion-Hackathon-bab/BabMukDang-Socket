@@ -19,11 +19,11 @@ export interface StageRetry {
 }
 
 export const STAGE_RETRY_MESSAGES: Record<StageRetryReason, string> = {
-  tie: '동점이네요. 채팅을 통해 의견 조율을 해보세요! 대화 후에 다시 한 번 투표해주세요',
-  'no-votes': '아직 아무도 고르지 않았어요. 하나 이상 골라 주세요',
-  'no-candidates': '아직 장소 후보가 없어요. 장소를 하나 이상 넣어 주세요',
-  'no-common-date': '모두가 가능한 날짜가 없어요. 날짜를 다시 정할게요',
-  'no-common-time': '모두가 가능한 시간대가 없어요. 날짜를 다시 정할게요',
+  tie: '동점이네요. 채팅을 통해 의견 조율을 해 보세요! 대화 후에 다시 한 번 투표해 주세요.',
+  'no-votes': '아직 아무도 고르지 않았어요. 하나 이상 골라 주세요.',
+  'no-candidates': '아직 장소 후보가 없어요. 장소를 하나 이상 넣어 주세요.',
+  'no-common-date': '모두가 가능한 날짜가 없어요. 날짜를 다시 정할게요.',
+  'no-common-time': '모두가 가능한 시간대가 없어요. 날짜를 다시 정할게요.',
 };
 
 /** 최다 득표가 1표 이상이고 둘 이상 후보가 같으면 동점 */
