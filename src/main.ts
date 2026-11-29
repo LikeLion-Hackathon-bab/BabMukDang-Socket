@@ -23,7 +23,7 @@ async function bootstrap() {
   // SIGTERM(배포·재시작) 시 대기 중인 방 상태 스냅샷을 쓰고 Redis 연결을 닫는다
   app.enableShutdownHooks();
 
-  // 전역 ValidationPipe 설정
+  // HTTP 요청(대기실 생성·업로드) 검사. 소켓 이벤트에는 걸리지 않는다(소켓 입력 검사는 ws-payload.ts)
   app.useGlobalPipes(
     new ValidationPipe({
       transform: true,
