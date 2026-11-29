@@ -214,6 +214,10 @@ describe('메뉴 투표 후보: 식사 메뉴와 참여자 취향', () => {
     expect(
       tasteScore('99999912', [{ customLikes: ['  '] }], '로제떡볶이'),
     ).toBe(0);
+    // 한 글자는 세지 않는다(파스타·파전이 '파'에 걸리지 않게)
+    expect(
+      tasteScore('99999911', [{ customDislikes: ['밥'] }], '김치볶음밥'),
+    ).toBe(0);
     // 같은 사람이 코드와 글자로 둘 다 맞아도 한 번만 센다
     expect(
       tasteScore(
