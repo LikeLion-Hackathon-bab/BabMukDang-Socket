@@ -207,7 +207,7 @@ export class WsRateLimiter {
         });
       }
       // 콜백(ack)을 넘긴 요청은 버렸다고 바로 알려 준다. 화면이 기다리지 않고 잠시 뒤 다시 보낸다
-      const ack = packet[packet.length - 1] as unknown;
+      const ack = packet[packet.length - 1];
       if (typeof ack === 'function')
         (ack as (r: unknown) => void)({
           ok: false,
