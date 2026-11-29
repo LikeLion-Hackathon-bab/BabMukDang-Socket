@@ -8,6 +8,20 @@ import {
 } from '@nestjs/common';
 import { Request, Response } from 'express';
 
+export const INTERNAL_ERROR_MESSAGE =
+  '일시적인 오류가 발생했어요. 잠시 후 다시 시도해 주세요.';
+export const INVALID_REQUEST_MESSAGE = '요청 값이 올바르지 않아요.';
+const HANGUL = /[가-힣]/;
+
+/** 상태별 공통 문구. 직접 적은 한국어 문장이 없을 때 쓴다 */
+export function defaultMessage(status: number): string {
+  if (status >= 500) return INTERNAL_ERROR_MESSAGE;
+  if (status === 401) return '로그인이 필요해요.';
+  if (status === 403) return '접근 권한이 없어요.';
+  if (status === 404) return '요청한 주소를 찾을 수 없어요.';
+  return INVALID_REQUEST_MESSAGE;
+}
+
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
   private readonly logger = new Logger(AllExceptionsFilter.name);
@@ -17,17 +31,20 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const req = ctx.getRequest<Request>();
 
     let status = HttpStatus.INTERNAL_SERVER_ERROR;
-    let message = 'Internal server error';
+    // HttpException 이 아닌 예외의 문장(내부 오류·외부 API 응답)은 응답에 넣지 않고 로그에만 남긴다(#67)
+    let message: string = INTERNAL_ERROR_MESSAGE;
 
     if (exception instanceof HttpException) {
       status = exception.getStatus();
       const response = exception.getResponse();
+      const raw =
+        typeof response === 'string' ? response : (response as any)?.message;
+      // ValidationPipe 는 class-validator 영어 문장 배열을, Nest 기본 예외는 "Cannot GET /x" 같은 영어를 준다.
+      // 직접 적은 한국어 문장만 그대로 보내고 나머지는 상태별 공통 문구로 바꾼다
       message =
-        typeof response === 'string'
-          ? response
-          : ((response as any).message ?? message);
-    } else if (exception instanceof Error) {
-      message = exception.message || message;
+        typeof raw === 'string' && HANGUL.test(raw)
+          ? raw
+          : defaultMessage(status);
     }
 
     this.logger.error(exception);
