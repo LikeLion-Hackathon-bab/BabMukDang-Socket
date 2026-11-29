@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { BaseService } from 'src/domain/common/base.service';
 import { RoomStoreService } from 'src/domain/room/services/room.service';
 import { TimeStore } from '../types/time.type';
+import { dropPastPart, pastCutoffMinutes } from './past-time';
 import {
   AnnouncementStage,
   InvitationStage,
@@ -224,6 +225,13 @@ export class TimeService extends BaseService<TimeStore> {
       if (common.length === 0) return undefined;
     }
     if (!common || common.length === 0) return undefined;
+    // 확정 날짜가 오늘이면 이미 지난 부분은 빼고 고른다. 화면에 오래 머문 사이 지난 칸이 남아 있어도
+    // 확정하자마자 '지난 약속'이 되지 않게 한다. 남는 구간이 없으면 공통 시간 없음으로 날짜부터 다시.
+    common = dropPastPart(
+      common,
+      pastCutoffMinutes(this.roomStore.getFinalState(roomId)?.date),
+    );
+    if (common.length === 0) return undefined;
     // 가장 이른 공통 구간
     const [startMax, endMin] = common[0];
 
