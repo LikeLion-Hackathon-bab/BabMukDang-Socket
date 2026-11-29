@@ -2,8 +2,11 @@ name: CI
 
 on:
   pull_request:
+  # main 에 합쳐진 결과도 검사한다. 각각 초록인 PR 둘이 합쳐져 깨지는 경우를 바로 잡기 위해서다
   push:
-    branches: ['fix/three-friend-flow']
+    branches: ['main']
+  # 머지 큐를 켜면 큐에 올린 합본을 검사한다
+  merge_group:
   workflow_dispatch:
 
 permissions:
@@ -11,7 +14,8 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # PR 은 새 push 가 오면 앞 실행을 취소한다. main push 는 커밋마다 끝까지 돈다(배포가 이 결과를 기다린다)
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
