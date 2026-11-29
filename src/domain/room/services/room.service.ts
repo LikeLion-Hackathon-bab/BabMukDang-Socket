@@ -873,8 +873,12 @@ export class RoomStoreService
     for (const r of recentMenu ?? [])
       if (r?.userId && !room.recentMenu.has(r.userId))
         room.recentMenu.set(r.userId, r.menu);
-    setTastes(room, recentMenu, false);
-    if (added.length === 0) return;
+    const tastesChanged = setTastes(room, recentMenu, false);
+    if (added.length === 0) {
+      // 명단은 같아도 취향이 새로 왔으면 저장한다(예전 Spring 이 만든 방에 새 Spring 이 다시 시드)
+      if (tastesChanged) this.bump(room);
+      return;
+    }
     this.bump(room);
     this.logger.log(
       `Room ${roomId} re-seeded: added participant(s) ${added.join(',')}`,
@@ -956,26 +960,32 @@ export class RoomStoreService
   }
 }
 
-/** 시드의 참여자별 취향을 방에 담는다. 취향 필드가 하나도 없으면(예전 Spring) 담지 않는다 */
+/**
+ * 시드의 참여자별 취향을 방에 담는다. 취향 필드가 하나도 없으면(예전 Spring) 담지 않는다.
+ * replace 면 통째로 바꾸고, 아니면 보낸 사람 것만 새 값으로 바꾼다. 바뀐 것이 있으면 true.
+ */
 function setTastes(
   room: RoomStore,
   items: Array<{ userId: string } & MemberTaste> | undefined,
   replace: boolean,
-): void {
+): boolean {
+  const before = JSON.stringify(Array.from(room.tastes?.entries() ?? []));
   if (replace || !room.tastes) room.tastes = new Map();
+  const list = (v: unknown) =>
+    Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
   for (const r of items ?? []) {
-    if (!r?.userId || (!replace && room.tastes.has(r.userId))) continue;
-    const list = (v: unknown) =>
-      Array.isArray(v)
-        ? v.filter((x): x is string => typeof x === 'string')
-        : [];
+    if (!r?.userId) continue;
     const t: MemberTaste = {
       likes: list(r.likes),
       dislikes: list(r.dislikes),
       allergies: list(r.allergies),
       customAllergies: list(r.customAllergies),
     };
-    if (Object.values(t).some((v) => v.length > 0))
-      room.tastes.set(r.userId, t);
+    const any = [t.likes, t.dislikes, t.allergies, t.customAllergies].some(
+      (v) => (v ?? []).length > 0,
+    );
+    if (any) room.tastes.set(r.userId, t);
+    else if ('likes' in r || 'allergies' in r) room.tastes.delete(r.userId); // 새 Spring 이 빈 취향을 보냄
   }
+  return JSON.stringify(Array.from(room.tastes.entries())) !== before;
 }
