@@ -81,6 +81,16 @@ export class RoomStoreService
    */
   departedWindowMs = 10_000;
   isInvitation: boolean;
+  /** 방별 지금 연결된 소켓 수와 마지막 연결·끊김 시각(메모리만, 스냅샷에 넣지 않는다) */
+  private readonly connections = new Map<Id, number>();
+  private readonly lastSeen = new Map<Id, number>();
+  private sweepTimer?: NodeJS.Timeout;
+  /** 끝난 방(finish, 저장 완료)을 아무도 안 보고 있으면 지우기까지 */
+  finishedIdleMs = Number(process.env.ROOM_FINISHED_IDLE_MS) || 10 * 60_000;
+  /** 진행 중인 방을 아무도 안 보고 있으면 지우기까지. 다시 들어올 사람이 있어 길게 둔다 */
+  activeIdleMs = Number(process.env.ROOM_IDLE_MS) || 7 * 24 * 60 * 60_000;
+  sweepIntervalMs = 60_000;
+
   constructor(
     private readonly logger: WsLogger,
     private readonly serverService: ServerService,
@@ -103,6 +113,7 @@ export class RoomStoreService
 
   /** 앱이 연결을 받기 전에(listen 전) 저장된 방 상태를 되살린다 */
   async onApplicationBootstrap(): Promise<void> {
+    this.startSweep();
     const prefix = this.namespacePrefix;
     if (!this.snapshots?.enabled || !prefix) return;
     const saved = await this.snapshots.tryLoadAll(prefix);
@@ -253,6 +264,8 @@ export class RoomStoreService
 
   async onModuleDestroy(): Promise<void> {
     this.destroying = true;
+    if (this.sweepTimer) clearInterval(this.sweepTimer);
+    this.sweepTimer = undefined;
     for (const room of this.rooms.values())
       if (room.timeout) clearTimeout(room.timeout);
     if (this.retryTimer) clearTimeout(this.retryTimer);
@@ -640,23 +653,59 @@ export class RoomStoreService
     return this.rooms;
   }
 
+  /** 소켓이 방에 붙었다 */
+  noteConnected(roomId: Id): void {
+    this.connections.set(roomId, (this.connections.get(roomId) ?? 0) + 1);
+    this.lastSeen.set(roomId, Date.now());
+  }
+
+  /** 소켓이 방에서 끊겼다 */
+  noteDisconnected(roomId: Id): void {
+    const n = (this.connections.get(roomId) ?? 0) - 1;
+    if (n > 0) this.connections.set(roomId, n);
+    else this.connections.delete(roomId);
+    this.lastSeen.set(roomId, Date.now());
+  }
+
+  getConnectionCount(roomId: Id): number {
+    return this.connections.get(roomId) ?? 0;
+  }
+
+  private startSweep(): void {
+    if (this.sweepTimer || this.destroying) return;
+    this.sweepTimer = setInterval(
+      () => this.cleanupInactiveRooms(),
+      this.sweepIntervalMs,
+    );
+    this.sweepTimer.unref();
+  }
+
   /**
-   * 비활성 방 정리 (메모리 관리용)
+   * 아무도 연결돼 있지 않고 오래 조용한 방을 지운다(메모리 관리용).
+   * - finish(저장 끝남): 마지막 사람이 탭을 닫고 finishedIdleMs 가 지나면 끝난 방으로 기록하고 지운다.
+   *   늦게 다시 들어온 참여자는 Forbidden 대신 room-finished 를 받는다.
+   * - 그 밖의 단계: activeIdleMs(기본 7일) 동안 아무도 없으면 지운다.
+   * 복원 중에는 지우지 않는다.
    */
-  cleanupInactiveRooms(maxInactiveMinutes: number = 60): number {
-    const now = Date.now();
-    const cutoffTime = now - maxInactiveMinutes * 60 * 1000;
-    let cleanedCount = 0;
-
-    for (const [roomId, room] of this.rooms.entries()) {
-      if (room.updatedAt < cutoffTime && room.participants.size === 0) {
-        this.deleteRoom(roomId);
-        cleanedCount++;
-        this.logger.log(`Cleaned up inactive room: ${roomId}`);
-      }
+  cleanupInactiveRooms(now = Date.now()): number {
+    if (this.restoreUncertain || this.destroying) return 0;
+    let cleaned = 0;
+    for (const [roomId, room] of Array.from(this.rooms.entries())) {
+      if (this.getConnectionCount(roomId) > 0) continue;
+      if (this.transitioning.has(roomId) || room.timeout) continue;
+      const last = Math.max(room.updatedAt, this.lastSeen.get(roomId) ?? 0);
+      const finished = room.stage === 'finish';
+      const ttl = finished ? this.finishedIdleMs : this.activeIdleMs;
+      if (now - last < ttl) continue;
+      if (finished) this.markFinished(roomId);
+      this.deleteRoom(roomId);
+      this.lastSeen.delete(roomId);
+      cleaned++;
+      this.logger.log(
+        `Cleaned up inactive room ${roomId} (stage ${room.stage}, idle ${Math.round((now - last) / 1000)}s)`,
+      );
     }
-
-    return cleanedCount;
+    return cleaned;
   }
 
   /**
