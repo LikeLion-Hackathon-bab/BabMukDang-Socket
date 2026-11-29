@@ -71,7 +71,7 @@ export function isBallotMenu(
 
 /**
  * 한 끼 식사 메뉴인가. 반찬·김치·떡·국(MENU_PROFILE m=0)은 투표에 올리지 않는다.
- * 프로필에 없는 코드(새로 생긴 메뉴)는 막지 않는다.
+ * 프로필에 없는 코드(새로 생긴 메뉴)는 막지 않는다. 알레르기 확인은 blockedByAllergy 가 따로 한다.
  */
 export function isMealMenu(code: string): boolean {
   const p = MENU_PROFILE[code];
@@ -86,6 +86,8 @@ export function blockedByAllergy(
   const p = MENU_PROFILE[m.code];
   return tastes.some(
     (t) =>
+      // 재료 정보가 없는 메뉴는 확인할 수 없다. 알레르기를 등록한 사람이 있으면 올리지 않는다(#97)
+      (!p && (t.allergies ?? []).length > 0) ||
       (p && (t.allergies ?? []).some((a) => p.a.includes(a))) ||
       (t.customAllergies ?? []).some(
         (w) => w.trim().length > 0 && m.label.includes(w.trim()),
