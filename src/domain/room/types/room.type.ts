@@ -58,6 +58,8 @@ export interface RoomStore {
   deadlineAt?: number;
   /** 지금 단계에서 연장을 이미 썼는지 */
   extended?: boolean;
+  /** 재조율(앞 단계로 돌아가기)을 쓴 횟수 */
+  recoordinations?: number;
 }
 
 export interface ExtendedParticipant extends Participant {
