@@ -41,7 +41,13 @@ export class ChatHandlers {
       // 같은 ms 에 온 메시지도 구별되도록(형식 msg_<시각>_<임의값>, 문자열 계약 유지)
       messageId: `msg_${Date.now()}_${randomUUID().slice(0, 8)}`,
       roomId,
-      user: userInfo,
+      // 이름은 방 명단(Spring 이 방을 만들 때 준 닉네임)을 쓴다. 토큰 이름은 닉네임을 바꾸기 전 값일 수 있다(#154)
+      user: {
+        userId: userInfo.userId,
+        username:
+          this.roomService.getParticipants(roomId).get(userInfo.userId)
+            ?.username || userInfo.username,
+      },
       text,
       createdAt: new Date().toISOString(),
       ...(clientMessageId ? { clientMessageId } : {}),
