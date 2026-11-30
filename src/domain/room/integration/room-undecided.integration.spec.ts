@@ -227,7 +227,8 @@ describe('V1-1 동점 첫 후보가 확정값으로 남지 않는다', () => {
 describe('V1-2 식당 검색 실패 뒤 첫 성공은 방 전체로', () => {
   it('실패 안내는 한 번, 다시 시도한 성공은 방 전체로 간다', async () => {
     const store = new RoomStoreService(quiet as never, serverService);
-    new RestaurantService(store);
+    // 이 시험은 실패 직후 다시 시도한 성공을 본다. 재검색 간격은 따로 시험한다
+    new RestaurantService(store).searchRetryMs = 0;
     const ROOM = 'announcement:901';
     seed(store, ROOM, ['1', '2', '3']);
     store.setStage(ROOM, 'restaurant');

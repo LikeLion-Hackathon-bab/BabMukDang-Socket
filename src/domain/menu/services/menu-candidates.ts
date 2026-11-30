@@ -95,17 +95,38 @@ export function blockedByAllergy(
   );
 }
 
+/** 한 글자 입력("파")은 파스타·파전까지 걸리므로 두 글자 이상만 이름에서 찾는다(Spring 개인 추천과 같다) */
+export const MIN_NAME_MATCH = 2;
+
 /**
  * 취향 점수. 좋아하는 음식 종류가 맞는 사람 수 - 싫어하는 음식 종류·재료가 맞는 사람 수 x 2.
+ * 직접 입력한 좋아하는/못 먹는 음식은 메뉴 이름에 그 글자가 있으면 같은 점수로 센다(사람마다 한 번).
  * 싫어하는 메뉴는 빼지 않고 뒤로 보낸다(알레르기와 다르게 먹을 수는 있다).
  */
-export function tasteScore(code: string, tastes: MemberTaste[]): number {
+export function tasteScore(
+  code: string,
+  tastes: MemberTaste[],
+  label = '',
+): number {
   const p = MENU_PROFILE[code];
-  if (!p) return 0;
+  const name = label.trim();
+  const inName = (words: string[] | undefined) =>
+    name.length > 0 &&
+    (words ?? []).some(
+      (w) => w.trim().length >= MIN_NAME_MATCH && name.includes(w.trim()),
+    );
   let score = 0;
   for (const t of tastes) {
-    if ((t.likes ?? []).some((c) => p.c.includes(c))) score += 1;
-    if ((t.dislikes ?? []).some((c) => p.c.includes(c) || p.a.includes(c)))
+    if (
+      (p && (t.likes ?? []).some((c) => p.c.includes(c))) ||
+      inName(t.customLikes)
+    )
+      score += 1;
+    if (
+      (p &&
+        (t.dislikes ?? []).some((c) => p.c.includes(c) || p.a.includes(c))) ||
+      inName(t.customDislikes)
+    )
       score -= 2;
   }
   return score;
@@ -145,7 +166,11 @@ export function buildMenuBallot(
     .map((m, i) => ({
       m,
       i,
-      s: tasteScore(String(m?.code ?? '').trim(), tastes),
+      s: tasteScore(
+        String(m?.code ?? '').trim(),
+        tastes,
+        String(m?.label ?? ''),
+      ),
     }))
     .sort((a, b) => b.s - a.s || a.i - b.i)
     .map((x) => x.m);

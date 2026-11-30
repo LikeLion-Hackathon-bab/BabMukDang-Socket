@@ -23,12 +23,16 @@ async function leave(
   id: string,
   body: unknown,
   key = QA_ENV.ROOM_RESULT_KEY,
+  query = '',
 ) {
-  const res = await fetch(`http://127.0.0.1:${port}/api/${ns}/${id}/leave`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'X-Room-Key': key },
-    body: JSON.stringify(body),
-  });
+  const res = await fetch(
+    `http://127.0.0.1:${port}/api/${ns}/${id}/leave${query}`,
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'X-Room-Key': key },
+      body: JSON.stringify(body),
+    },
+  );
   return {
     status: res.status,
     body: (await res.json().catch(() => null)) as unknown,
@@ -158,6 +162,64 @@ describe('참여 취소 알림', () => {
     clients.push(denied);
     await sleep(500);
     expect(denied.errors).toContain('Forbidden: not a room member');
+  });
+
+  it('공고 취소(?reason=announcement-canceled): 모두에게 취소 문구로 방이 닫힌다, 모르는 값은 기본 문구', async () => {
+    const booted = await boot();
+    app = booted.app;
+    const roomId = `${Date.now() % 100000}3`;
+    await seedAnnouncement(booted.port, roomId, users);
+    clients = users.map((u) => connectUser(booted.port, u, roomId));
+    await Promise.all(clients.map((c) => connected(c)));
+    const since = Date.now();
+    const r = await leave(
+      booted.port,
+      'announcement',
+      roomId,
+      { userId: '11', dissolve: true },
+      QA_ENV.ROOM_RESULT_KEY,
+      '?reason=announcement-canceled',
+    );
+    expect(r).toEqual({ status: 200, body: { result: 'dissolved' } });
+    for (const c of clients) {
+      const d = await c.waitFor<{ reason: string; message: string }>(
+        'room-dissolved',
+        () => true,
+        3000,
+        since,
+      );
+      expect(d).toMatchObject({
+        roomId,
+        reason: 'announcement-canceled',
+        message: '작성자가 공고를 취소해서 대기실이 닫혔어요.',
+      });
+    }
+    await sleep(300);
+    expect(clients.every((c) => !c.socket.connected)).toBe(true);
+    expect(snap.data.has(`announcement:${roomId}`)).toBe(false);
+
+    // 모르는 reason 은 무시하고 기본(참여자 나감)으로 닫는다
+    const other = `${Date.now() % 100000}4`;
+    await seedAnnouncement(booted.port, other, users);
+    const more = users.map((u) => connectUser(booted.port, u, other));
+    clients.push(...more);
+    await Promise.all(more.map((c) => connected(c)));
+    const since2 = Date.now();
+    await leave(
+      booted.port,
+      'announcement',
+      other,
+      { userId: '11', dissolve: true },
+      QA_ENV.ROOM_RESULT_KEY,
+      '?reason=hacked',
+    );
+    const d2 = await more[0].waitFor<{ reason: string }>(
+      'room-dissolved',
+      () => true,
+      3000,
+      since2,
+    );
+    expect(d2.reason).toBe('participant-left');
   });
 
   it('S2: 나가기 알림이 유실돼도 재시작 뒤 권위 시드(입장 API)가 나간 사람을 뺀다', async () => {

@@ -7,6 +7,7 @@ import {
 import { JwtService } from '@nestjs/jwt';
 import type { Request } from 'express';
 import { verifyToken } from 'src/namespace/utils';
+import { MemberStatusChecker } from 'src/domain/common/member-status';
 
 export type AuthedRequest = Request & { authUserId?: string };
 
@@ -16,9 +17,12 @@ export type AuthedRequest = Request & { authUserId?: string };
  */
 @Injectable()
 export class HttpJwtGuard implements CanActivate {
-  constructor(private readonly jwtService: JwtService) {}
+  constructor(
+    private readonly jwtService: JwtService,
+    private readonly memberStatus: MemberStatusChecker,
+  ) {}
 
-  canActivate(context: ExecutionContext): boolean {
+  async canActivate(context: ExecutionContext): Promise<boolean> {
     const req = context.switchToHttp().getRequest<AuthedRequest>();
     const header = req.get('Authorization') ?? '';
     const [scheme, token] = header.split(' ');
@@ -26,6 +30,9 @@ export class HttpJwtGuard implements CanActivate {
       throw new UnauthorizedException('인증이 필요합니다.');
     const payload = verifyToken(token, this.jwtService);
     if (!payload?.sub) throw new UnauthorizedException('인증이 필요합니다.');
+    // 정지·탈퇴·모든 기기 로그아웃한 회원은 토큰이 살아 있어도 서명을 주지 않는다(Spring 에 확인)
+    if ((await this.memberStatus.check(token)) === 'revoked')
+      throw new UnauthorizedException('인증이 필요합니다.');
     req.authUserId = String(payload.sub);
     return true;
   }
