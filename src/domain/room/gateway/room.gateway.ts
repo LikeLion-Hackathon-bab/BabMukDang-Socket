@@ -47,6 +47,11 @@ const SAVE_FAIL_MESSAGE: Record<MeetingSaveFailReason, string> = {
   rejected: '지금은 밥약을 저장할 수 없어요. 잠시 후 다시 시도해 주세요.',
 };
 
+const DISSOLVED_MESSAGE: Record<string, string> = {
+  'participant-left': '함께하던 친구가 나가서 대기실이 닫혔어요.',
+  'announcement-canceled': '작성자가 공고를 취소해서 대기실이 닫혔어요.',
+};
+
 /** 표·선택 이벤트를 받는 단계. 다른 단계에서 오면 거절한다 */
 export const STAGE_OF_EVENT: Record<string, string> = {
   'pick-dates': 'date',
@@ -517,9 +522,8 @@ export class RoomHandlers {
           roomId: roomId.split(':')[1],
           reason,
           message:
-            reason === 'participant-left'
-              ? '함께하던 친구가 나가서 대기실이 닫혔어요.'
-              : '이 대기실은 더 이상 진행할 수 없어요.',
+            DISSOLVED_MESSAGE[reason] ??
+            '이 대기실은 더 이상 진행할 수 없어요.',
         });
         server.in(roomId).disconnectSockets(true);
       },
