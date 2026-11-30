@@ -5,7 +5,11 @@ import { InvitationStage } from 'src/domain/common/types/stage';
 import { AnnouncementStage } from 'src/domain/common/types/stage';
 import { RoomStoreService } from 'src/domain/room/services/room.service';
 import { MenuRecommendationResponseDto } from '../dto/menu-recommendation.dto';
-import { buildMenuBallot, MENU_RECOMMEND_TOP_K } from './menu-candidates';
+import {
+  buildMenuBallot,
+  MENU_BALLOT_SIZE,
+  MENU_RECOMMEND_TOP_K,
+} from './menu-candidates';
 
 @Injectable()
 export class MenuService extends BaseService<MenuStore> {
@@ -79,6 +83,8 @@ export class MenuService extends BaseService<MenuStore> {
       initialState: {
         availableMenus: state?.availableMenus || [],
         menuPerUserSelections: this.getAllUserSelectionsSerialized(roomId),
+        // 남은 다시 추천받기 횟수. 0이면 화면이 버튼을 숨긴다(#155)
+        rerollsLeft: this.roomStore.menuRerollsLeft(roomId),
       },
     });
   }
@@ -308,12 +314,24 @@ export class MenuService extends BaseService<MenuStore> {
     const tastes = Array.from(room?.participants.keys() ?? [])
       .map((uid) => room?.tastes?.get(uid))
       .filter((t): t is NonNullable<typeof t> => !!t);
-    const availableMenus = buildMenuBallot(
+    const excluded = this.roomStore.getFinalState(roomId)?.excludeMenu ?? [];
+    // 다시 추천받기면 앞에 보인 메뉴를 빼고 만든다. 모자라면 앞의 메뉴로 채운다(#155)
+    const shown = room?.menuShown ?? [];
+    let availableMenus = buildMenuBallot(
       menus,
-      this.roomStore.getFinalState(roomId)?.excludeMenu ?? [],
+      [...excluded, ...shown],
       undefined,
       tastes,
     );
+    if (shown.length > 0 && availableMenus.length < MENU_BALLOT_SIZE) {
+      const refill = buildMenuBallot(
+        [...menus, ...shown],
+        [...excluded, ...availableMenus],
+        MENU_BALLOT_SIZE - availableMenus.length,
+        tastes,
+      );
+      availableMenus = [...availableMenus, ...refill];
+    }
     return {
       availableMenus,
       menuPerUserSelections: new Map(),

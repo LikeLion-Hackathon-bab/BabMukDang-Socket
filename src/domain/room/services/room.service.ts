@@ -138,6 +138,8 @@ export class RoomStoreService
   recoordinateMax = envSeconds('ROOM_RECOORDINATE_MAX', 3);
   /** 한 사람이 쓸 수 있는 다시 고르기 횟수. 한 사람이 방 한도를 혼자 다 쓰지 못하게 한다 */
   recoordinatePerUser = envSeconds('ROOM_RECOORDINATE_PER_USER', 1);
+  /** AI 메뉴 다시 추천받기는 방마다 이 횟수까지(#155) */
+  menuRerollMax = envSeconds('ROOM_MENU_REROLL_MAX', 2);
   /** 방별 마감 타이머 핸들(메모리만) */
   private readonly stageTimers = new Map<Id, NodeJS.Timeout>();
 
@@ -636,6 +638,8 @@ export class RoomStoreService
     const clearMenu = () => {
       room.menu = undefined;
       f.menu = undefined;
+      // 못 먹는 메뉴부터 다시 고르면 메뉴판도 처음부터 만든다
+      room.menuShown = undefined;
     };
     switch (target) {
       case 'date':
@@ -671,6 +675,38 @@ export class RoomStoreService
     for (const p of room.participants.values()) p.ready = false;
     this.bump(room);
     this.logger.log(`Room ${roomId} recoordinated back to ${target}`);
+    return 'ok';
+  }
+
+  /** 남은 다시 추천받기 횟수 */
+  menuRerollsLeft(roomId: Id): number {
+    const room = this.rooms.get(roomId);
+    return Math.max(0, this.menuRerollMax - (room?.menuRerolls ?? 0));
+  }
+
+  /**
+   * AI 메뉴 다시 추천받기(#155). 지금 메뉴판을 기억해 두고 메뉴 상태를 비운다.
+   * 새 메뉴판은 메뉴 화면이 초기 상태를 다시 요청할 때 만든다(앞에 보인 메뉴는 뺀다).
+   * 모두의 메뉴 선택과 준비가 풀린다.
+   */
+  rerollMenu(roomId: Id): 'ok' | 'no-room' | 'not-menu' | 'locked' | 'limit' {
+    const room = this.rooms.get(roomId);
+    if (!room) return 'no-room';
+    if (room.stage !== 'menu' || !room.menu) return 'not-menu';
+    if (this.isLocked(roomId)) return 'locked';
+    if ((room.menuRerolls ?? 0) >= this.menuRerollMax) return 'limit';
+    const seen = new Map(
+      (room.menuShown ?? []).map((m) => [m.code, m] as const),
+    );
+    for (const m of room.menu.availableMenus)
+      seen.set(m.code, { code: m.code, label: m.label });
+    room.menuShown = Array.from(seen.values());
+    room.menu = undefined;
+    room.final.menu = undefined;
+    room.menuRerolls = (room.menuRerolls ?? 0) + 1;
+    for (const p of room.participants.values()) p.ready = false;
+    this.bump(room);
+    this.logger.log(`Room ${roomId} rerolled menu (${room.menuRerolls})`);
     return 'ok';
   }
 

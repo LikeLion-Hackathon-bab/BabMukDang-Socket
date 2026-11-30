@@ -324,6 +324,23 @@ export class AnnouncementGateway
     );
   }
 
+  /** 메뉴 단계에서 AI 메뉴를 다시 추천받는다(#155) */
+  @SubscribeMessage('reroll-menu')
+  onRerollMenu(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: { stageSeq?: number } | undefined,
+    @WsRoom() roomId: string,
+    @WsUser() userInfo: UserInfo,
+  ) {
+    return this.room.handleRerollMenu(
+      this.server,
+      client,
+      roomId,
+      userInfo,
+      seqOf(payload),
+    );
+  }
+
   /** 확정 전에 앞 단계(장소 투표·메뉴 등)로 돌아가 다시 고른다 */
   @SubscribeMessage('recoordinate')
   onRecoordinate(

@@ -94,6 +94,16 @@ const RECOORDINATE_FAIL_MESSAGE: Record<
   limit: '다시 고르기는 대기실마다 3번까지 할 수 있어요.',
 };
 
+const REROLL_FAIL_MESSAGE: Record<
+  'no-room' | 'not-menu' | 'locked' | 'limit',
+  (max: number) => string
+> = {
+  'no-room': () => '대기실을 찾지 못했어요.',
+  'not-menu': () => '메뉴를 고르는 단계에서만 다시 추천받을 수 있어요.',
+  locked: () => '모두 준비해서 지금은 다시 추천받을 수 없어요.',
+  limit: (max) => `메뉴 다시 추천받기는 대기실마다 ${max}번까지 할 수 있어요.`,
+};
+
 @Injectable()
 export class RoomHandlers {
   constructor(
@@ -362,6 +372,53 @@ export class RoomHandlers {
     server.to(roomId).emit('final-state-response', {
       roomId,
       finalState: this.roomService.getFinalState(roomId),
+    });
+    server.to(roomId).emit('ready-state-changed', {
+      readyCount: 0,
+      participantCount: this.roomService.getParticipantCount(roomId),
+    });
+  }
+
+  /**
+   * reroll-menu: 메뉴 단계에서 AI 메뉴를 다시 추천받는다(#155).
+   * 같은 단계를 새로 시작한다(단계 번호가 오르고 타이머를 다시 건다). 선택·준비는 풀린다.
+   */
+  handleRerollMenu(
+    server: Server,
+    client: Socket,
+    roomId: string,
+    userInfo: UserInfo,
+    stageSeq?: unknown,
+  ) {
+    if (this.isStaleSeq(roomId, stageSeq))
+      return this.rejectStale(client, roomId, 'reroll-menu');
+    const result = this.roomService.rerollMenu(roomId);
+    if (result !== 'ok') {
+      client.emit('action-rejected', {
+        reason: `reroll-${result}`,
+        stage: this.roomService.getStage(roomId),
+        message: REROLL_FAIL_MESSAGE[result](this.roomService.menuRerollMax),
+      });
+      return;
+    }
+    const name =
+      this.roomService.getParticipants(roomId).get(userInfo.userId)?.username ||
+      userInfo.username ||
+      '';
+    this.roomService.startStageClock(roomId);
+    this.roomService
+      .getEventEmitter()
+      .emit('request-initial-state', { roomId, stage: 'menu' });
+    server.to(roomId).emit('stage-changed', {
+      stage: 'menu',
+      updatedAt: Date.now(),
+      reason: 'menu-reroll',
+      by: name,
+      message: name
+        ? `${name}님이 메뉴를 새로 추천받았어요. 다시 골라 주세요.`
+        : '메뉴를 새로 추천받았어요. 다시 골라 주세요.',
+      rerollsLeft: this.roomService.menuRerollsLeft(roomId),
+      ...this.stageClock(roomId),
     });
     server.to(roomId).emit('ready-state-changed', {
       readyCount: 0,
