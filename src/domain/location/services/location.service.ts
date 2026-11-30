@@ -30,29 +30,27 @@ export function distanceMeters(
 }
 
 /**
- * 같은 장소인가.
- * - 이름과 주소가 모두 같으면 같은 장소(검색 결과를 두 사람이 고른 경우)
- * - 30m 안이면서 이름이나 주소가 같으면 같은 장소(지도에서 거의 같은 곳을 누른 경우)
- * 이름이 달라도 같은 건물 안 다른 가게일 수 있어 거리만으로는 묶지 않는다.
+ * 같은 장소인가. 이름이 같아야 하고, 주소도 같거나 30m 안이어야 한다.
+ * - 검색 결과를 두 사람이 고른 경우: 이름·주소가 같다
+ * - 지도에서 거의 같은 곳을 누른 경우: 이름(주소로 채운 이름)이 같고 30m 안이다
+ * 같은 건물의 다른 가게는 주소가 같아도 이름이 달라 따로 둔다.
+ * 주소를 못 찾은 지도 위치('지도에서 고른 위치')끼리는 거리로만 묶인다.
  */
 export function isSamePlace(
   a: Pick<LocationCandidate, 'placeName' | 'lat' | 'lng' | 'address'>,
   b: Pick<LocationCandidate, 'placeName' | 'lat' | 'lng' | 'address'>,
 ): boolean {
   const nameA = norm(a.placeName);
-  const nameB = norm(b.placeName);
+  if (nameA.length === 0 || nameA !== norm(b.placeName)) return false;
   const addrA = norm(a.address);
-  const addrB = norm(b.address);
-  const sameName = nameA.length > 0 && nameA === nameB;
-  const sameAddr = addrA.length > 0 && addrA === addrB;
-  if (sameName && (sameAddr || (!addrA && !addrB))) return true;
-  const near =
+  if (addrA.length > 0 && addrA === norm(b.address)) return true;
+  return (
     Number.isFinite(a.lat) &&
     Number.isFinite(a.lng) &&
     Number.isFinite(b.lat) &&
     Number.isFinite(b.lng) &&
-    distanceMeters(a, b) <= SAME_PLACE_METERS;
-  return near && (sameName || sameAddr);
+    distanceMeters(a, b) <= SAME_PLACE_METERS
+  );
 }
 
 @Injectable()

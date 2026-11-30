@@ -173,31 +173,34 @@ describe('같은 장소 후보 묶기', () => {
     ).toEqual([]);
   });
 
-  it('30m 안에서 주소가 같으면 같은 장소, 이름도 주소도 다르면 다른 장소', () => {
+  it('지도에서 30m 안을 누르면 같은 장소, 같은 건물의 다른 가게나 먼 곳은 다른 장소', () => {
     const t = setup();
     const a = t.client('s1');
     const b = t.client('s2');
-    addAt(t, a.socket, '1', {
+    const spot = {
       placeName: '경기 구리시 건원대로 10',
       lat: 37.6034,
       lng: 127.1436,
       address: '경기 구리시 건원대로 10',
-    });
-    // 지도에서 10m 쯤 옆을 눌렀다
-    addAt(t, b.socket, '2', {
-      placeName: '구리역 8호선',
-      lat: 37.60349,
-      lng: 127.1436,
-      address: '경기 구리시 건원대로 10',
-    });
+    };
+    addAt(t, a.socket, '1', spot);
+    // 10m 쯤 옆을 눌렀다
+    addAt(t, b.socket, '2', { ...spot, lat: 37.60349 });
     expect(t.service.getCandidates(t.R)).toHaveLength(1);
-    // 같은 건물의 다른 가게
-    addAt(t, b.socket, '2', {
-      placeName: '구리 카페',
-      lat: 37.6034,
-      lng: 127.1436,
-      address: '경기 구리시 건원대로 12',
-    });
+    // 같은 건물(같은 주소)의 다른 가게
+    addAt(t, b.socket, '2', { ...spot, placeName: '구리 카페' });
+    expect(t.service.getCandidates(t.R)).toHaveLength(2);
+  });
+
+  it('주소를 못 찾은 지도 위치끼리는 멀면 따로 둔다', () => {
+    const t = setup();
+    const a = t.client('s1');
+    const b = t.client('s2');
+    const unknown = { placeName: '지도에서 고른 위치', address: '' };
+    addAt(t, a.socket, '1', { ...unknown, lat: 37.5, lng: 127.0 });
+    addAt(t, b.socket, '2', { ...unknown, lat: 35.1, lng: 129.0 });
+    expect(t.service.getCandidates(t.R)).toHaveLength(2);
+    addAt(t, b.socket, '2', { ...unknown, lat: 37.50005, lng: 127.0 });
     expect(t.service.getCandidates(t.R)).toHaveLength(2);
   });
 
