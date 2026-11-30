@@ -2,6 +2,8 @@
 import {
   S3Client,
   PutObjectCommand,
+  ListObjectsV2Command,
+  DeleteObjectsCommand,
   type S3ClientConfig,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
@@ -88,5 +90,47 @@ export class S3Service {
       signableHeaders: SIGNED_UPLOAD_HEADERS,
     });
     return url;
+  }
+
+  /**
+   * 탈퇴한 회원이 올린 사진 원본을 지운다(개인정보 처리방침: 30일 안에 삭제).
+   * 올릴 때 키가 articles/{회원번호}/..., profiles/{회원번호}/... 라서 접두어로 찾는다.
+   * 여러 번 불러도 결과가 같다. 지운 개수를 돌려준다.
+   */
+  async deleteMemberUploads(memberId: string): Promise<number> {
+    if (!/^[1-9][0-9]{0,18}$/.test(memberId))
+      throw new Error('invalid member id');
+    let deleted = 0;
+    for (const [client, bucket, prefix] of [
+      [this.articleS3, this.articleBucket, `articles/${memberId}/`],
+      [this.profileS3, this.profileBucket, `profiles/${memberId}/`],
+    ] as const) {
+      let token: string | undefined;
+      do {
+        const page = await client.send(
+          new ListObjectsV2Command({
+            Bucket: bucket,
+            Prefix: prefix,
+            ContinuationToken: token,
+          }),
+        );
+        const keys = (page.Contents ?? [])
+          .map((o) => o.Key)
+          .filter((k): k is string => !!k);
+        if (keys.length > 0) {
+          const res = await client.send(
+            new DeleteObjectsCommand({
+              Bucket: bucket,
+              Delete: { Objects: keys.map((Key) => ({ Key })), Quiet: true },
+            }),
+          );
+          if (res.Errors && res.Errors.length > 0)
+            throw new Error(`delete failed: ${res.Errors.length}`);
+          deleted += keys.length;
+        }
+        token = page.IsTruncated ? page.NextContinuationToken : undefined;
+      } while (token);
+    }
+    return deleted;
   }
 }
