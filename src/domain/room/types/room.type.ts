@@ -52,6 +52,20 @@ export interface RoomStore {
   final: FinalState;
   /** 방금 나간 사람(userId → 나간 시각 ms). 늦게 온 시드가 다시 넣지 않게 한다(재리뷰 R2-5) */
   departed?: Map<Id, number>;
+  /** 단계 번호. 단계가 바뀌거나 같은 단계를 다시 할 때마다 1 오른다. 예전 스냅샷에는 없다(0으로 본다) */
+  stageSeq?: number;
+  /** 지금 단계의 마감 시각(epoch ms, 서버 기준). 없으면 타이머 없음(대기·완료 단계, 멈춤) */
+  deadlineAt?: number;
+  /** 지금 단계에서 연장을 이미 썼는지 */
+  extended?: boolean;
+  /** 재조율(앞 단계로 돌아가기)을 쓴 횟수 */
+  recoordinations?: number;
+  /** 마지막으로 준 채팅 번호 */
+  chatSeq?: number;
+  /** 사람마다 다시 고르기를 쓴 횟수(userId → 횟수) */
+  recoordinatedBy?: Record<string, number>;
+  /** 마지막 확인 단계에서 마감돼 타이머를 멈춤. 다시 들어와도 새로 걸지 않는다 */
+  timerSettled?: boolean;
 }
 
 export interface ExtendedParticipant extends Participant {

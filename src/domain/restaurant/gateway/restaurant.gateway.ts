@@ -22,6 +22,19 @@ export class RestaurantHandlers {
   ) {
     const { restaurantId } = payload;
 
+    // 후보 목록에 없는 식당은 받지 않는다. 받으면 선택 완료로 세고, 그 표가 이기면 확정 식당이 비어 저장에 실패한다
+    if (!this.restaurantService.getRestaurant(roomId, restaurantId)) {
+      this.logger.log(
+        `Rejected pick-restaurant from ${userInfo.userId} in room ${roomId}: not a candidate`,
+      );
+      client.emit('action-rejected', {
+        reason: 'invalid',
+        stage: 'restaurant',
+        message: '목록에 없는 식당이에요. 다시 골라 주세요.',
+      });
+      return;
+    }
+
     this.restaurantService.pickRestaurant(
       roomId,
       userInfo.userId,

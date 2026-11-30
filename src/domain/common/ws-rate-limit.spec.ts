@@ -31,11 +31,16 @@ function fakeSocket(id: string, userId = 'u1') {
       if (!err) passed.push(packet);
     });
   };
+  const sendPacket = (packet: unknown[]) =>
+    mws[0](packet, (err) => {
+      if (!err) passed.push(packet);
+    });
   return {
     socket: socket as unknown as Socket,
     emit,
     disconnect,
     send,
+    sendPacket,
     passed,
   };
 }
@@ -119,6 +124,25 @@ describe('WsRateLimiter', () => {
     // 채팅이 막혀도 다른 이벤트는 받는다
     s.send('ready-state', { isReady: true });
     expect(s.passed).toHaveLength(12);
+  });
+
+  it('버린 채팅이 ack 콜백을 넘겼으면 rate-limited 로 바로 답한다', () => {
+    const limiter = make();
+    const s = fakeSocket('s1');
+    limiter.attach(s.socket, () => 'waiting', logger);
+    const acks: unknown[] = [];
+    for (let i = 0; i < 11; i++) {
+      const packet = [
+        'chat-message',
+        { text: 'ㅋ' },
+        (r: unknown) => acks.push(r),
+      ];
+      s.sendPacket(packet);
+    }
+    expect(s.passed).toHaveLength(10);
+    expect(acks).toEqual([
+      { ok: false, reason: 'rate-limited', message: RATE_LIMITED_MESSAGE },
+    ]);
   });
 
   it('같은 사용자의 탭 두 개는 채팅 버킷을 함께 쓴다', () => {

@@ -104,4 +104,32 @@ describe('RestaurantService 검색', () => {
     // 실패는 저장하지 않아 다음 요청 때 다시 검색한다
     expect(store.getRoom(roomId)!.restaurant).toBeUndefined();
   });
+  it('검색이 실패한 뒤 10초 안에는 다시 검색하지 않고, 요청한 사람에게만 빈 후보를 보낸다', async () => {
+    const { svc, roomId, sent, em } = setup();
+    svc.searchTimeoutMs = 200;
+    delayMs = 5000;
+    em.emit('request-initial-state', { roomId, stage: 'restaurant' });
+    await new Promise((r) => setTimeout(r, 600));
+    const before = calls;
+    sent.length = 0;
+    delayMs = 0;
+    for (let i = 0; i < 5; i++)
+      em.emit('request-initial-state', {
+        roomId,
+        stage: 'restaurant',
+        target: 'sock-9',
+      });
+    await new Promise((r) => setTimeout(r, 200));
+    expect(calls).toBe(before);
+    expect(sent.filter((s) => s.ev === 'notice')).toHaveLength(0);
+    expect(sent).toHaveLength(5);
+    expect(
+      sent.every((s) => (s.payload as { target?: string }).target === 'sock-9'),
+    ).toBe(true);
+    // 간격이 지나면 다시 검색한다
+    svc.searchRetryMs = 0;
+    em.emit('request-initial-state', { roomId, stage: 'restaurant' });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(calls).toBe(before + 1);
+  });
 });
