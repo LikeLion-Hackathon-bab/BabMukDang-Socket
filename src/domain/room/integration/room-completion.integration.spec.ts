@@ -240,18 +240,25 @@ describe('공고 409 저장값 채택 (contracts/meeting-result.md)', () => {
 });
 
 const INV = 'invitation:3';
-async function setupInvitation() {
+async function setupInvitation(
+  room = INV,
+  people = ['1', '2'],
+): Promise<ReturnType<typeof makeInvitationRoom>> {
+  return makeInvitationRoom(room, people);
+}
+async function makeInvitationRoom(INV: string, people: string[]) {
   const spring = new FakeSpring();
   process.env.SPRING_API_SERVER = (await spring.start()) + '/api/v1';
   process.env.ROOM_RESULT_KEY = QA_ENV.ROOM_RESULT_KEY;
   const serverService = new ServerService(new HttpService(axios.create()));
   const store = new RoomStoreService(quietLogger as never, serverService);
   store.seedFromInvitation(INV, {
-    invitationId: '3',
-    participants: [
-      { userId: '1', username: '보낸사람', userProfileImageURL: '' },
-      { userId: '2', username: '받은사람', userProfileImageURL: '' },
-    ],
+    invitationId: INV.slice('invitation:'.length),
+    participants: people.map((u) => ({
+      userId: u,
+      username: '회원' + u,
+      userProfileImageURL: '',
+    })),
     recentMenu: [],
   } as never);
   store.setStage(INV, 'restaurant');
@@ -279,7 +286,7 @@ async function setupInvitation() {
     serverService,
   ).handleAutoProgressInvitation(server);
   const readyAll = () =>
-    ['1', '2'].forEach((u) => store.updateParticipantReadyState(INV, u, true));
+    people.forEach((u) => store.updateParticipantReadyState(INV, u, true));
   const count = (ev: string) => emitted.filter((e) => e.ev === ev).length;
   const stages = () =>
     emitted
@@ -372,5 +379,34 @@ describe('초대방 결과 저장 (contracts/invitation-result.md)', () => {
     expect(ctx.store.getRoom(INV)).toBeUndefined();
     expect(ctx.stages()).toEqual([]);
     expect(ctx.count('meeting-save-failed')).toBe(1);
+  });
+});
+
+describe('그룹 초대방 결과 저장 (TimeToEat#399)', () => {
+  const GROUP = 'invitation:g5';
+  let ctx: Awaited<ReturnType<typeof setupInvitation>>;
+  afterEach(async () => {
+    const t = ctx?.store.getRoom(GROUP)?.timeout;
+    if (t) clearTimeout(t);
+    await ctx?.spring.stop();
+  });
+
+  it('(g1) 세 명 방이 그룹 결과 주소로 한 번 저장하고 finish 로 간다', async () => {
+    ctx = await setupInvitation(GROUP, ['1', '2', '3']);
+    expect(ctx.store.getRoom(GROUP)?.participants.size).toBe(3);
+    const em = ctx.store.getEventEmitter();
+    em.emit('ready-state-completed', { roomId: GROUP, stage: 'restaurant' });
+    await sleep(300);
+    expect(ctx.spring.invitationCalls).toHaveLength(1);
+    expect(ctx.spring.invitationCalls[0]).toMatchObject({
+      id: 'g5',
+      body: {
+        groupId: 5,
+        meetingAt: '2026-12-01T13:00:00+09:00',
+        location: '강남역 2번 출구',
+        restaurant: '확정 초밥집',
+      },
+    });
+    expect(ctx.stages()).toEqual(['finish']);
   });
 });

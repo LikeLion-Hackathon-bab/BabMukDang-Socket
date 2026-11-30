@@ -5,6 +5,7 @@ import {
   FALLBACK_MENUS,
   isBallotMenu,
   MENU_BALLOT_SIZE,
+  tasteScore,
 } from './menu-candidates';
 
 const food = (n: number) =>
@@ -196,5 +197,34 @@ describe('메뉴 투표 후보: 식사 메뉴와 참여자 취향', () => {
       { likes: ['90010001'] },
     ]).map((m) => m.label);
     expect(noAllergy).toContain('미확인 새우튀김');
+  });
+  it('직접 입력한 좋아하는 음식은 이름에 있으면 앞으로, 못 먹는 음식은 뒤로 보낸다', () => {
+    const rec = [
+      { code: '99999911', label: '김치볶음밥' },
+      { code: '99999912', label: '로제떡볶이' },
+      { code: '99999913', label: '오이냉국수' },
+    ];
+    const out = buildMenuBallot(rec, [], 3, [
+      { customLikes: ['떡볶이'], customDislikes: ['오이'] },
+    ]).map((m) => m.label);
+    expect(out).toEqual(['로제떡볶이', '김치볶음밥', '오이냉국수']);
+    expect(
+      tasteScore('99999912', [{ customLikes: [' 떡볶이 '] }], '로제떡볶이'),
+    ).toBe(1);
+    expect(
+      tasteScore('99999912', [{ customLikes: ['  '] }], '로제떡볶이'),
+    ).toBe(0);
+    // 한 글자는 세지 않는다(파스타·파전이 '파'에 걸리지 않게)
+    expect(
+      tasteScore('99999911', [{ customDislikes: ['밥'] }], '김치볶음밥'),
+    ).toBe(0);
+    // 같은 사람이 코드와 글자로 둘 다 맞아도 한 번만 센다
+    expect(
+      tasteScore(
+        '01014001',
+        [{ likes: ['90010001'], customLikes: ['계란'] }],
+        '계란말이',
+      ),
+    ).toBe(1);
   });
 });

@@ -1,7 +1,7 @@
 version: '3.9'
 services:
   caddy:
-    image: caddy
+    image: caddy:2-alpine
     container_name: caddy
     restart: always
     ports:
@@ -23,9 +23,11 @@ services:
         PORT: ${PORT:-3000}
     env_file:
       - .env
+    # 바깥에는 caddy(80/443)만 연다. 로컬에서 직접 볼 때만 127.0.0.1 로 묶는다
     ports:
-      - '${PORT:-3000}:${PORT:-3000}'
+      - '127.0.0.1:${PORT:-3000}:${PORT:-3000}'
   ai-server:
     image: gosua/recommend-ai:1.0.1
-    ports:
-      - '8010:8010'
+    # 추천 AI 는 같은 네트워크에서 ai-server:8010 으로만 부른다
+    expose:
+      - '8010'

@@ -3,4 +3,6 @@
 /** chat-message */
 export interface ChatSendRequestDto {
   text: string;
+  /** 화면이 붙이는 메시지 id(재전송해도 같은 값). 없으면 예전처럼 매번 새 메시지 */
+  clientMessageId?: string;
 }
