@@ -31,7 +31,7 @@ function setup() {
 describe('채팅 보낸 사람 이름', () => {
   it('토큰 이름이 달라도 방 명단의 닉네임으로 보낸다', () => {
     const t = setup();
-    t.chat.handleChatMessage(t.client, { text: '하이' } as never, t.R, {
+    t.chat.handleChatMessage(t.client, { text: '하이' }, t.R, {
       userId: '1',
       username: '정수현',
     } as never);
@@ -41,7 +41,7 @@ describe('채팅 보낸 사람 이름', () => {
 
   it('명단에 없으면 토큰 이름을 쓰고, 토큰의 다른 값은 싣지 않는다', () => {
     const t = setup();
-    t.chat.handleChatMessage(t.client, { text: '하이' } as never, t.R, {
+    t.chat.handleChatMessage(t.client, { text: '하이' }, t.R, {
       userId: '9',
       username: '손님',
       exp: 123,
