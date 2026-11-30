@@ -40,7 +40,7 @@ describe('RestaurantService 검색', () => {
     const roomId = 'announcement:5';
     store.ensureRoom(roomId);
     store.setStage(roomId, 'restaurant');
-    store.getFinalState(roomId)!.menu = { code: 'x', label: '초밥' } as never;
+    store.getFinalState(roomId)!.menu = { code: 'x', label: '초밥' };
     const sent: Array<{ ev: string; payload: unknown }> = [];
     const em = store.getEventEmitter();
     em.on('initial-state-response', (p: unknown) =>

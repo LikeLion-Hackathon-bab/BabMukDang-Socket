@@ -52,21 +52,21 @@ describe('closeWhenTokenExpires', () => {
     const s = fakeSocket();
     closeWhenTokenExpires(s, 1_000, 990_000);
     jest.advanceTimersByTime(9_999);
-    expect(s.conn.close).not.toHaveBeenCalled();
+    expect(s.conn.close.mock.calls).toHaveLength(0);
     jest.advanceTimersByTime(1);
-    expect(s.conn.close).toHaveBeenCalledTimes(1);
+    expect(s.conn.close.mock.calls).toHaveLength(1);
   });
   it('연결이 먼저 끊기면 닫지 않는다', () => {
     const s = fakeSocket();
     closeWhenTokenExpires(s, 1_000, 990_000);
     s.conn.emit('close');
     jest.advanceTimersByTime(20_000);
-    expect(s.conn.close).not.toHaveBeenCalled();
+    expect(s.conn.close.mock.calls).toHaveLength(0);
   });
   it('이미 만료됐으면 바로 닫는다', () => {
     const s = fakeSocket();
     closeWhenTokenExpires(s, 1_000, 2_000_000);
     jest.advanceTimersByTime(0);
-    expect(s.conn.close).toHaveBeenCalledTimes(1);
+    expect(s.conn.close.mock.calls).toHaveLength(1);
   });
 });

@@ -778,9 +778,7 @@ export class RoomHandlers {
     final: FinalState,
     name: string,
   ): boolean {
-    const current = final.restaurant as
-      | (Restaurant & { place_name?: string })
-      | undefined;
+    const current = final.restaurant;
     if (current?.name === name) return false;
     const store = this.roomService.getRoom(roomId)?.restaurant;
     const same = (store?.initialRestaurants ?? []).filter(

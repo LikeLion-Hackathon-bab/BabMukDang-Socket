@@ -40,7 +40,7 @@ describe('선택 상태 저장(#75)', () => {
       availableMenus: [{ code: 'm1', label: '초밥' }],
       menuPerUserSelections: new Map(),
       maxMenusPerUser: 3,
-    } as never;
+    };
     await settle(snap);
     svc.selectMenu(ROOM, 'u1', '초밥');
     let back = await saved(snap);
@@ -57,13 +57,13 @@ describe('선택 상태 저장(#75)', () => {
     const { snap, store } = setup('exclude-menu');
     const svc = new ExcludeMenuService(store);
     await settle(snap);
-    svc.addUserExclusions(ROOM, 'u1', { code: 'm1', label: '국밥' } as never);
+    svc.addUserExclusions(ROOM, 'u1', { code: 'm1', label: '국밥' });
     let back = await saved(snap);
     expect(back.excludeMenu!.userExclusions.get('u1')!.has('m1')).toBe(true);
     svc.removeUserExclusions(ROOM, 'u1', {
       code: 'm1',
       label: '국밥',
-    } as never);
+    });
     back = await saved(snap);
     expect(back.excludeMenu!.userExclusions.get('u1')!.size).toBe(0);
   });
@@ -89,7 +89,7 @@ describe('선택 상태 저장(#75)', () => {
       availableMenus: [{ code: 'm1', label: '초밥' }],
       menuPerUserSelections: new Map(),
       maxMenusPerUser: 3,
-    } as never;
+    };
     await settle(snap);
     svc.selectMenu(ROOM, 'u1', '초밥');
     svc.selectMenu(ROOM, 'u2', '초밥');
