@@ -113,10 +113,53 @@ export const GROUP_ROOM_ID = /^g(\d+)$/;
 /** 초대 방 id 로 쓸 수 있는 값: 1:1(숫자) 또는 그룹(g + 숫자) */
 export const INVITATION_ROOM_ID = /^g?\d+$/;
 
+/**
+ * 확정한 식당 위치(TimeToEat#470). 밥약 상세 지도에 쓴다. 선택 값이라 옛 Spring 은 무시한다.
+ * 식당 고르기 단계의 카카오 검색 결과에서 가져온다.
+ */
+export interface RestaurantPlace {
+  placeId?: string;
+  lat: number;
+  lng: number;
+  address?: string;
+  placeUrl?: string;
+}
+
+const text = (value: unknown, max: number): string | undefined =>
+  typeof value === 'string' && value.trim() && value.trim().length <= max
+    ? value.trim()
+    : undefined;
+
+/** 좌표가 숫자가 아니면 보내지 않는다(Spring 도 한 번 더 거른다). */
+export function restaurantPlaceOf(
+  restaurant: unknown,
+): RestaurantPlace | undefined {
+  if (!restaurant || typeof restaurant !== 'object') return undefined;
+  const r = restaurant as Record<string, unknown>;
+  const lat = Number(r.lat ?? r.y);
+  const lng = Number(r.lng ?? r.x);
+  if (
+    (r.lat ?? r.y) == null ||
+    (r.lng ?? r.x) == null ||
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lng)
+  )
+    return undefined;
+  const place: RestaurantPlace = { lat, lng };
+  const placeId = text(typeof r.id === 'number' ? String(r.id) : r.id, 64);
+  const address = text(r.road_address_name, 255) ?? text(r.address_name, 255);
+  const placeUrl = text(r.place_url, 512);
+  if (placeId) place.placeId = placeId;
+  if (address) place.address = address;
+  if (placeUrl) place.placeUrl = placeUrl;
+  return place;
+}
+
 export interface InvitationMeetingResult {
   meetingAt: string; // 오프셋 포함 ISO 8601 (예: 2026-12-01T13:00:00+09:00)
   location: string;
   restaurant: string;
+  restaurantPlace?: RestaurantPlace;
 }
 
 type HttpResult<T> =
@@ -217,10 +260,11 @@ export class ServerService {
   async saveConfirmedRestaurant(
     postId: string,
     restaurant: string,
+    restaurantPlace?: RestaurantPlace,
   ): Promise<{ restaurant: string } | undefined> {
     return this.postRoomResult<{ restaurant: string }>(
       '/api/v1/meetings/' + encodeURIComponent(postId) + '/result',
-      { restaurant },
+      restaurantPlace ? { restaurant, restaurantPlace } : { restaurant },
     );
   }
 

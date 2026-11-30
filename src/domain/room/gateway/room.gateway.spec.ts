@@ -7,7 +7,9 @@ describe('announcement restaurant confirmation', () => {
     const emitter = new EventEmitter();
     const room = {
       getEventEmitter: () => emitter,
-      getFinalState: () => ({ restaurant: { name: '초밥집' } }),
+      getFinalState: () => ({
+        restaurant: { id: '9', name: '초밥집', lat: 37.5, lng: 127.1 },
+      }),
       resetParticipantsReadyState: jest.fn(),
       getParticipantReadyCount: () => 0,
       getParticipantCount: () => 3,
@@ -46,7 +48,12 @@ describe('announcement restaurant confirmation', () => {
     const { save, room, finish } = setup();
     save.mockResolvedValue(undefined);
     await finish();
-    expect(save).toHaveBeenCalledWith('12', '초밥집');
+    // 확정한 식당 위치도 함께 보낸다(TimeToEat#470)
+    expect(save).toHaveBeenCalledWith('12', '초밥집', {
+      placeId: '9',
+      lat: 37.5,
+      lng: 127.1,
+    });
     expect(room.setStage).toHaveBeenCalledWith('announcement:12', 'finish');
   });
   it('keeps the voting room available after a failed write', async () => {
