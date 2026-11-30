@@ -16,6 +16,7 @@ import {
   classifySaveError,
   MeetingSaveError,
   type MeetingSaveFailReason,
+  INVITATION_ROOM_ID,
   RoomClosedError,
   ServerService,
 } from '../services/server.service';
@@ -895,8 +896,8 @@ export class RoomHandlers {
 
   private async persistInvitationResult(server: Server, roomId: string) {
     const id = roomId.slice('invitation:'.length);
-    // 숫자가 아닌 초대 id 는 Spring 에 보내도 404/400 이다. 방을 닫는다
-    if (!/^\d+$/.test(id))
+    // 숫자(1:1)나 g+숫자(그룹)가 아닌 초대 id 는 Spring 에 보내도 404/400 이다. 방을 닫는다
+    if (!INVITATION_ROOM_ID.test(id))
       throw new RoomClosedError(`Invalid invitation id ${id}`, 400);
     const final = this.roomService.getFinalState(roomId);
     const meetingAt = toKstOffsetDateTime(final?.date, final?.time);
