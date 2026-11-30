@@ -104,3 +104,24 @@ export const rejectInvalid = (
 ) => {
   client.emit('action-rejected', { reason: 'invalid', stage, message });
 };
+
+/** 화면이 같이 보낸 단계 번호(stageSeq). 0 이상 정수가 아니면 undefined(옛 화면처럼 본다) */
+export const seqOf = (payload: unknown): number | undefined => {
+  const v = field(payload, 'stageSeq');
+  return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
+    ? v
+    : undefined;
+};
+
+/** 화면이 붙이는 채팅 id. 없으면 ''(예전 화면), 형식이 틀리면 null */
+export const validClientMessageId = (payload: unknown): string | null => {
+  const v = field(payload, 'clientMessageId');
+  if (v === undefined || v === null) return '';
+  return typeof v === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v) ? v : null;
+};
+
+/** chat-sync 의 afterSeq. 0 이상 정수가 아니면 0 */
+export const afterSeqOf = (payload: unknown): number => {
+  const v = field(payload, 'afterSeq');
+  return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : 0;
+};

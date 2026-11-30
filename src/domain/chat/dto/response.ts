@@ -11,4 +11,8 @@ export interface ChatMessageDto {
   updatedAt?: string;
   isEdited?: boolean;
   isDeleted?: boolean;
+  /** 방 안 메시지 번호(1부터 1씩) */
+  seq?: number;
+  /** 보낸 화면이 붙인 id */
+  clientMessageId?: string;
 }

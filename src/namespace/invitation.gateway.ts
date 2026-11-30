@@ -9,11 +9,13 @@ import { Inject, UseInterceptors } from '@nestjs/common';
 import { Socket, Server } from 'socket.io';
 import { JwtService } from '@nestjs/jwt';
 import {
-  admitToRoom,
+  admitActiveMember,
   closeWhenTokenExpires,
   verifyToken,
   getWsCtx,
+  watchMemberStatus,
 } from './utils';
+import { MemberStatusChecker } from 'src/domain/common/member-status';
 import { WsLogger } from 'src/domain/common/logger/ws-logger.service';
 import { WsErrorInterceptor } from 'src/domain/common/ws-error.interceptor';
 import { RoomStoreService } from 'src/domain/room';
@@ -53,9 +55,13 @@ import {
   validLocation,
   validMenuItem,
   validTimes,
+  seqOf,
+  validClientMessageId,
+  afterSeqOf,
 } from 'src/domain/common/ws-payload';
 import { socketAllowRequest, socketCorsOrigin } from 'src/cors-origins';
 import { WS_MAX_BUFFER } from 'src/domain/common/ws-payload';
+import { InvitationStageMap } from 'src/domain/common/types/stage';
 import { WsRateLimiter } from 'src/domain/common/ws-rate-limit';
 
 @WebSocketGateway({
@@ -90,6 +96,7 @@ export class InvitationGateway
     private readonly date: DateHandlers,
     private readonly time: TimeHandlers,
     private readonly rateLimiter: WsRateLimiter,
+    private readonly memberStatus: MemberStatusChecker,
   ) {
     this.roomService.isInvitation = true;
   }
@@ -154,7 +161,16 @@ export class InvitationGateway
         const roomId = `invitation:${rawRoomId}`;
 
         // 4) 방 참여 검증(복원 대기 중이면 스냅샷 확인, 끝난 방이면 room-finished) 후 join
-        void admitToRoom(this.roomService, socket, roomId, data.userId, next);
+        // 정지·탈퇴·모든 기기 로그아웃한 회원은 토큰이 살아 있어도 받지 않는다(Spring 에 확인)
+        void admitActiveMember(
+          this.memberStatus,
+          token,
+          this.roomService,
+          socket,
+          roomId,
+          data.userId,
+          next,
+        );
       } catch (error) {
         const errorMessage =
           error instanceof Error ? error.message : 'Unknown error';
@@ -180,12 +196,22 @@ export class InvitationGateway
           () => this.roomService.getStage(roomId),
           this.logger,
         );
+        // 붙어 있는 동안 정지·로그아웃되면 끊는다
+        watchMemberStatus(client, this.memberStatus);
         // 채팅 메시지 전송
         const chatMessages = this.roomService.getChatMessages(roomId);
         client.emit('chat-messages', chatMessages);
+        // 이 서버는 채팅 ack·재전송 중복 방지를 한다. 화면은 이걸 받은 뒤에만 같은 id 로 다시 보낸다
+        client.emit('chat-features', {
+          ack: true,
+          lastSeq: this.roomService.getChatSeq(roomId),
+        });
+        // 아무도 없어서 멈췄던 마감 타이머를 다시 건다(남은 사람에게도 알린다)
+        this.room.resumeTimerOnConnect(this.server, roomId);
         client.emit('stage-changed', {
           stage: this.roomService.getStage(roomId),
           updatedAt: Date.now(),
+          ...this.room.stageClock(roomId),
         });
         client.emit('initial-state-response', {
           participants: Array.from(
@@ -265,7 +291,7 @@ export class InvitationGateway
   @SubscribeMessage('ready-state')
   onReadyState(
     @ConnectedSocket() client: Socket,
-    @MessageBody() payload: { isReady: boolean },
+    @MessageBody() payload: { isReady: boolean; stageSeq?: number },
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
@@ -277,7 +303,53 @@ export class InvitationGateway
       )
     )
       return;
-    return this.room.handleReadyState(client, payload, roomId, userInfo);
+    return this.room.handleReadyState(
+      client,
+      { isReady: payload.isReady, stageSeq: seqOf(payload) },
+      roomId,
+      userInfo,
+    );
+  }
+
+  /** 지금 단계 마감을 한 번(1분) 늘린다 */
+  @SubscribeMessage('extend-stage')
+  onExtendStage(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: { stageSeq?: number } | undefined,
+    @WsRoom() roomId: string,
+    @WsUser() userInfo: UserInfo,
+  ) {
+    return this.room.handleExtendStage(
+      this.server,
+      client,
+      roomId,
+      userInfo,
+      seqOf(payload),
+    );
+  }
+
+  /** 확정 전에 앞 단계(장소 투표·메뉴 등)로 돌아가 다시 고른다 */
+  @SubscribeMessage('recoordinate')
+  onRecoordinate(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: { stage?: string; stageSeq?: number } | undefined,
+    @WsRoom() roomId: string,
+    @WsUser() userInfo: UserInfo,
+  ) {
+    return this.room.handleRecoordinate(
+      this.server,
+      client,
+      roomId,
+      userInfo,
+      { stage: payload?.stage, stageSeq: seqOf(payload) },
+      InvitationStageMap,
+    );
+  }
+
+  /** 화면이 단계 번호가 건너뛴 것을 보면 지금 방 상태를 다시 받는다 */
+  @SubscribeMessage('sync-room')
+  onSyncRoom(@ConnectedSocket() client: Socket, @WsRoom() roomId: string) {
+    this.room.sendRoomSnapshot(client, roomId);
   }
 
   // ===== Event routing to domain handlers =====
@@ -291,7 +363,8 @@ export class InvitationGateway
   ) {
     if (this.rejectIfInvalid(client, roomId, validDates(payload) === null))
       return;
-    if (this.room.rejectIfLocked(client, roomId, 'pick-dates')) return;
+    if (this.room.rejectIfLocked(client, roomId, 'pick-dates', seqOf(payload)))
+      return;
     this.date.handlePickDates(client, payload, roomId, userInfo);
   }
 
@@ -305,7 +378,8 @@ export class InvitationGateway
   ) {
     if (this.rejectIfInvalid(client, roomId, validTimes(payload) === null))
       return;
-    if (this.room.rejectIfLocked(client, roomId, 'pick-times')) return;
+    if (this.room.rejectIfLocked(client, roomId, 'pick-times', seqOf(payload)))
+      return;
     this.time.handlePickTimes(client, payload, roomId, userInfo);
   }
   @SubscribeMessage('chat-message')
@@ -315,9 +389,32 @@ export class InvitationGateway
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
-    if (this.rejectIfInvalid(client, roomId, validChatText(payload) === null))
-      return;
-    return this.chat.handleChatMessage(client, payload, roomId, userInfo);
+    const text = validChatText(payload);
+    const clientMessageId = validClientMessageId(payload);
+    // 콜백(ack)을 넘긴 화면은 실패도 바로 알 수 있게 {ok:false} 를 받는다
+    if (
+      this.rejectIfInvalid(
+        client,
+        roomId,
+        text === null || clientMessageId === null,
+      )
+    )
+      return { ok: false, reason: 'invalid' };
+    return this.chat.handleChatMessage(
+      client,
+      { text: text!, clientMessageId: clientMessageId || undefined },
+      roomId,
+      userInfo,
+    );
+  }
+
+  /** 채팅 번호가 건너뛴 화면이 afterSeq 다음 메시지를 받는다(ack 로 돌려줌) */
+  @SubscribeMessage('chat-sync')
+  onChatSync(
+    @MessageBody() payload: { afterSeq?: number } | undefined,
+    @WsRoom() roomId: string,
+  ) {
+    return this.chat.handleChatSync(roomId, afterSeqOf(payload));
   }
 
   // 만날 장소
@@ -330,7 +427,14 @@ export class InvitationGateway
   ) {
     if (this.rejectIfInvalid(client, roomId, validLocation(payload) === null))
       return;
-    if (this.room.rejectIfLocked(client, roomId, 'add-location-candidate'))
+    if (
+      this.room.rejectIfLocked(
+        client,
+        roomId,
+        'add-location-candidate',
+        seqOf(payload),
+      )
+    )
       return;
     return this.location.handleAddLocationCandidate(
       client,
@@ -354,7 +458,15 @@ export class InvitationGateway
       )
     )
       return;
-    if (this.room.rejectIfLocked(client, roomId, 'remove-location')) return;
+    if (
+      this.room.rejectIfLocked(
+        client,
+        roomId,
+        'remove-location',
+        seqOf(payload),
+      )
+    )
+      return;
     return this.location.handleRemoveLocationCandidate(
       client,
       payload,
@@ -380,7 +492,10 @@ export class InvitationGateway
       )
     )
       return;
-    if (this.room.rejectIfLocked(client, roomId, 'vote-location')) return;
+    if (
+      this.room.rejectIfLocked(client, roomId, 'vote-location', seqOf(payload))
+    )
+      return;
     return this.location.handleVoteLocation(client, payload, roomId, userInfo);
   }
 
@@ -394,7 +509,10 @@ export class InvitationGateway
   ) {
     if (this.rejectIfInvalid(client, roomId, validMenuItem(payload) === null))
       return;
-    if (this.room.rejectIfLocked(client, roomId, 'exclude-menu')) return;
+    if (
+      this.room.rejectIfLocked(client, roomId, 'exclude-menu', seqOf(payload))
+    )
+      return;
     return this.excludeMenu.handleExcludeMenu(
       client,
       payload,
@@ -415,7 +533,8 @@ export class InvitationGateway
       this.rejectIfInvalid(client, roomId, validId(payload, 'menuId') === null)
     )
       return;
-    if (this.room.rejectIfLocked(client, roomId, 'pick-menu')) return;
+    if (this.room.rejectIfLocked(client, roomId, 'pick-menu', seqOf(payload)))
+      return;
     return this.menu.handlePickMenu(client, payload, roomId, userInfo);
   }
 
@@ -435,7 +554,15 @@ export class InvitationGateway
       )
     )
       return;
-    if (this.room.rejectIfLocked(client, roomId, 'pick-restaurant')) return;
+    if (
+      this.room.rejectIfLocked(
+        client,
+        roomId,
+        'pick-restaurant',
+        seqOf(payload),
+      )
+    )
+      return;
     return this.restaurant.handlePickRestaurant(
       client,
       payload,
