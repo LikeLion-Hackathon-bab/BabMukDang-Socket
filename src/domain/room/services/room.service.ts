@@ -52,6 +52,14 @@ function envSeconds(name: string, fallback: number): number {
 const nameOf = (p: { username?: string; userName?: string }): string =>
   p.userName ?? p.username ?? '';
 
+/** 방이 닫힌 까닭(room-dissolved 의 reason). */
+export type DissolveReason = 'participant-left' | 'announcement-canceled';
+
+/** 쿼리 문자열을 아는 까닭으로 바꾼다. 모르는 값은 기본값(참여자 나감). */
+export function toDissolveReason(value: unknown): DissolveReason {
+  return value === 'announcement-canceled' ? value : 'participant-left';
+}
+
 @Injectable()
 export class RoomStoreService
   implements OnApplicationBootstrap, OnModuleDestroy
@@ -86,7 +94,7 @@ export class RoomStoreService
   /** 복원 불확실 동안 키를 읽지 못해 미룬 나가기. 방을 되살릴 때 적용한다(FU-6) */
   private readonly pendingLeaves = new Map<
     Id,
-    Array<{ userId: string; dissolve: boolean }>
+    Array<{ userId: string; dissolve: boolean; reason?: DissolveReason }>
   >();
   /**
    * 끝난 방(finish 도달 뒤 지움, 재시작 때 finish 스냅샷 버림). 재접속이 Forbidden 대신
@@ -210,7 +218,8 @@ export class RoomStoreService
     // 키를 못 읽어 미뤄 둔 나가기를 이제 적용한다(FU-6)
     const leaves = this.pendingLeaves.get(roomId);
     this.pendingLeaves.delete(roomId);
-    for (const l of leaves ?? []) this.leaveRoom(roomId, l.userId, l.dissolve);
+    for (const l of leaves ?? [])
+      this.leaveRoom(roomId, l.userId, l.dissolve, l.reason);
     return this.rooms.has(roomId) ? 'restored' : 'skipped';
   }
 
@@ -265,6 +274,7 @@ export class RoomStoreService
     roomId: Id,
     userId: string,
     dissolve: boolean,
+    reason: DissolveReason = 'participant-left',
   ): Promise<'left' | 'dissolved' | 'noop' | 'deferred'> {
     if ((await this.ensureRestored(roomId)) === 'unavailable') {
       if (dissolve) {
@@ -273,11 +283,11 @@ export class RoomStoreService
         return 'dissolved';
       }
       const list = this.pendingLeaves.get(roomId) ?? [];
-      list.push({ userId, dissolve });
+      list.push({ userId, dissolve, reason });
       this.pendingLeaves.set(roomId, list);
       return 'deferred';
     }
-    return this.leaveRoom(roomId, userId, dissolve);
+    return this.leaveRoom(roomId, userId, dissolve, reason);
   }
 
   /** 시험·점검용 */
@@ -1068,11 +1078,13 @@ export class RoomStoreService
    * dissolve=false: 그 사용자를 명단·투표·선택에서 빼고 모두의 준비를 푼다.
    * dissolve=true: 방을 지운다(스냅샷 포함). 같은 id 로 다시 시드가 오면 새 방이 된다.
    * 방이 없으면 아무것도 하지 않는다(멱등). 알림은 이벤트로 내보내 게이트웨이가 방송한다.
+   * reason: 방을 닫는 까닭. 작성자가 공고를 취소하면 'announcement-canceled'(Spring 이 쿼리로 보냄).
    */
   leaveRoom(
     roomId: string,
     userId: string,
     dissolve: boolean,
+    reason: DissolveReason = 'participant-left',
   ): 'left' | 'dissolved' | 'noop' {
     const room = this.rooms.get(roomId);
     if (!room) {
@@ -1086,7 +1098,7 @@ export class RoomStoreService
     if (dissolve) {
       this.eventEmitter.emit('room-dissolved', {
         roomId,
-        reason: 'participant-left',
+        reason,
         userId,
       });
       this.deleteRoom(roomId);
