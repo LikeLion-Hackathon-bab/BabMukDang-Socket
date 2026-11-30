@@ -41,7 +41,7 @@ export class LocationHandlers {
       return;
     }
 
-    const { replaced } = this.locationService.addCandidate({
+    const { replaced, duplicateOf } = this.locationService.addCandidate({
       roomId,
       placeName,
       lat,
@@ -50,6 +50,20 @@ export class LocationHandlers {
       address: address ?? '',
       userId: userInfo.userId,
     });
+
+    if (duplicateOf) {
+      // 새 후보를 만들지 않았다. 넣은 사람에게만 알리고, 목록은 그대로 다시 준다(#153)
+      client.emit('location-candidate-duplicate', {
+        candidateId: duplicateOf.id,
+        placeName: duplicateOf.placeName,
+        message: '이미 후보에 있는 장소예요. 투표 때 그 장소를 골라 주세요.',
+      });
+      client.emit(
+        'location-candidate-added',
+        this.locationService.getCandidates(roomId),
+      );
+      return;
+    }
 
     this.logger.log(`Location candidate added in room ${roomId}: ${placeName}`);
 

@@ -9,6 +9,52 @@ import {
 } from 'src/domain/common/types/stage';
 import { RoomStoreService } from 'src/domain/room/services/room.service';
 
+/** 같은 장소로 보는 거리(m). 지하철역 출구·건물 입구처럼 좌표가 조금 다른 경우를 묶는다 */
+export const SAME_PLACE_METERS = 30;
+
+const norm = (v: unknown) =>
+  typeof v === 'string' ? v.trim().replace(/\s+/g, ' ') : '';
+
+/** 두 좌표 사이 거리(m) */
+export function distanceMeters(
+  a: { lat: number; lng: number },
+  b: { lat: number; lng: number },
+): number {
+  const rad = (d: number) => (d * Math.PI) / 180;
+  const dLat = rad(b.lat - a.lat);
+  const dLng = rad(b.lng - a.lng);
+  const h =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+/**
+ * 같은 장소인가.
+ * - 이름과 주소가 모두 같으면 같은 장소(검색 결과를 두 사람이 고른 경우)
+ * - 30m 안이면서 이름이나 주소가 같으면 같은 장소(지도에서 거의 같은 곳을 누른 경우)
+ * 이름이 달라도 같은 건물 안 다른 가게일 수 있어 거리만으로는 묶지 않는다.
+ */
+export function isSamePlace(
+  a: Pick<LocationCandidate, 'placeName' | 'lat' | 'lng' | 'address'>,
+  b: Pick<LocationCandidate, 'placeName' | 'lat' | 'lng' | 'address'>,
+): boolean {
+  const nameA = norm(a.placeName);
+  const nameB = norm(b.placeName);
+  const addrA = norm(a.address);
+  const addrB = norm(b.address);
+  const sameName = nameA.length > 0 && nameA === nameB;
+  const sameAddr = addrA.length > 0 && addrA === addrB;
+  if (sameName && (sameAddr || (!addrA && !addrB))) return true;
+  const near =
+    Number.isFinite(a.lat) &&
+    Number.isFinite(a.lng) &&
+    Number.isFinite(b.lat) &&
+    Number.isFinite(b.lng) &&
+    distanceMeters(a, b) <= SAME_PLACE_METERS;
+  return near && (sameName || sameAddr);
+}
+
 @Injectable()
 export class LocationService extends BaseService<LocationStore> {
   private readonly logger = new Logger(LocationService.name);
@@ -350,9 +396,17 @@ export class LocationService extends BaseService<LocationStore> {
     lng: number;
     address: string;
     userId: string;
-  }): { replaced?: LocationCandidate } {
+  }): { replaced?: LocationCandidate; duplicateOf?: LocationCandidate } {
     const state = this.getStepState(roomId);
     let replaced: LocationCandidate | undefined;
+
+    // 이미 있는 장소면 새 후보를 만들지 않는다. 같은 장소가 두 줄로 나뉘어 표가 갈리던 문제(#153)
+    const duplicateOf = state
+      ? Array.from(state.candidates.values()).find((c) =>
+          isSamePlace(c, { placeName, lat, lng, address }),
+        )
+      : undefined;
+    if (duplicateOf) return { duplicateOf };
 
     // 동일한 userId가 이미 후보를 2개 추가했다면, 가장 새로운 후보를 삭제하고 새로 들어온 후보로 대체
     if (state) {
