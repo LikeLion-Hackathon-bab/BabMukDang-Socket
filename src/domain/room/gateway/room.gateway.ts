@@ -16,6 +16,7 @@ import {
   classifySaveError,
   MeetingSaveError,
   type MeetingSaveFailReason,
+  INVITATION_ROOM_ID,
   RoomClosedError,
   ServerService,
 } from '../services/server.service';
@@ -46,6 +47,11 @@ const SAVE_FAIL_MESSAGE: Record<MeetingSaveFailReason, string> = {
   rejected: '지금은 밥약을 저장할 수 없어요. 잠시 후 다시 시도해 주세요.',
 };
 
+const DISSOLVED_MESSAGE: Record<string, string> = {
+  'participant-left': '함께하던 친구가 나가서 대기실이 닫혔어요.',
+  'announcement-canceled': '작성자가 공고를 취소해서 대기실이 닫혔어요.',
+};
+
 /** 표·선택 이벤트를 받는 단계. 다른 단계에서 오면 거절한다 */
 export const STAGE_OF_EVENT: Record<string, string> = {
   'pick-dates': 'date',
@@ -56,6 +62,36 @@ export const STAGE_OF_EVENT: Record<string, string> = {
   'exclude-menu': 'exclude-menu',
   'pick-menu': 'menu',
   'pick-restaurant': 'restaurant',
+};
+
+/** extend-stage 를 못 받았을 때 안내 */
+const EXTEND_FAIL_MESSAGE: Record<
+  'no-timer' | 'already-extended' | 'locked' | 'expired',
+  string
+> = {
+  'no-timer': '지금 단계는 시간 제한이 없어요.',
+  'already-extended': '이 단계에서는 이미 시간을 늘렸어요.',
+  locked: '모두 준비해서 지금은 늘릴 수 없어요.',
+  expired: '시간이 이미 끝났어요.',
+};
+
+/** 재조율 안내에 쓰는 단계 이름(조사 '를'이 붙는다) */
+const RECOORDINATE_LABEL: Record<string, string> = {
+  date: '날짜',
+  'location-vote': '장소',
+  'exclude-menu': '못 먹는 메뉴',
+  menu: '메뉴',
+};
+
+const RECOORDINATE_FAIL_MESSAGE: Record<
+  'no-room' | 'invalid' | 'not-before' | 'locked' | 'limit',
+  string
+> = {
+  'no-room': '대기실을 찾지 못했어요.',
+  invalid: '돌아갈 수 없는 단계예요.',
+  'not-before': '지금보다 앞 단계로만 돌아갈 수 있어요.',
+  locked: '모두 준비해서 지금은 돌아갈 수 없어요.',
+  limit: '다시 고르기는 대기실마다 3번까지 할 수 있어요.',
 };
 
 @Injectable()
@@ -94,6 +130,16 @@ export class RoomHandlers {
     userInfo: UserInfo,
   ) {
     const { isReady } = payload;
+    // 화면이 보고 있던 단계 번호가 지금과 다르면(재투표·재조율 전 화면) 그 준비는 받지 않는다.
+    // 옛 화면은 번호를 보내지 않는다. 그때는 지금처럼 받는다
+    if (this.isStaleSeq(roomId, payload.stageSeq)) {
+      this.rejectStale(client, roomId, 'ready-state');
+      client.emit('ready-state-changed', {
+        readyCount: this.roomService.getParticipantReadyCount(roomId),
+        participantCount: this.roomService.getParticipantCount(roomId),
+      });
+      return;
+    }
 
     const accepted = this.roomService.updateParticipantReadyState(
       roomId,
@@ -130,7 +176,12 @@ export class RoomHandlers {
    * 카운트다운·단계 전이 중에는 표·선택 변경을 받지 않는다(S1).
    * 거부했으면 true. 보낸 사람이 화면을 서버 상태로 되돌릴 수 있게 현재 단계 상태를 다시 보낸다.
    */
-  rejectIfLocked(client: Socket, roomId: string, event?: string): boolean {
+  rejectIfLocked(
+    client: Socket,
+    roomId: string,
+    event?: string,
+    stageSeq?: unknown,
+  ): boolean {
     // 지나간(또는 아직 오지 않은) 단계의 표·선택은 받지 않는다. 받으면 확정된 단계의 표가 바뀌고 방 전체에 방송된다
     const expected = event ? STAGE_OF_EVENT[event] : undefined;
     const stage = this.roomService.getStage(roomId);
@@ -142,6 +193,28 @@ export class RoomHandlers {
         reason: 'stale-stage',
         stage,
         message: '지금 단계에서는 바꿀 수 없어요.',
+      });
+      this.roomService.getStageState(roomId, client.id);
+      return true;
+    }
+    // 같은 이름 단계라도 이전 라운드(동점 재투표·재조율 전) 화면이 보낸 요청이면 거절한다
+    if (this.isStaleSeq(roomId, stageSeq)) {
+      this.rejectStale(client, roomId, event);
+      return true;
+    }
+    // 마감 시각이 지났으면 타이머 처리 전이라도 받지 않는다(서버 시각 기준)
+    if (
+      event &&
+      STAGE_OF_EVENT[event] &&
+      this.roomService.isPastDeadline(roomId)
+    ) {
+      this.logger.log(
+        `Rejected ${event} from ${client.id} in room ${roomId}: deadline passed`,
+      );
+      client.emit('action-rejected', {
+        reason: 'deadline',
+        stage,
+        message: '시간이 끝나서 지금은 바꿀 수 없어요.',
       });
       this.roomService.getStageState(roomId, client.id);
       return true;
@@ -162,6 +235,227 @@ export class RoomHandlers {
     if (final)
       client.emit('final-state-response', { roomId, finalState: final });
     return true;
+  }
+
+  /** stage-changed·stage-timer 에 담는 단계 번호와 마감 정보 */
+  stageClock(roomId: string) {
+    const t = this.roomService.getStageTimer(roomId);
+    return {
+      stageSeq: t.stageSeq,
+      deadlineAt: t.deadlineAt,
+      serverNow: t.serverNow,
+      extended: t.extended,
+      extendMs: t.extendMs,
+    };
+  }
+
+  /** 숫자로 보낸 단계 번호가 지금과 다르면 true. 보내지 않았으면(옛 화면) false */
+  private isStaleSeq(roomId: string, stageSeq: unknown): boolean {
+    return (
+      typeof stageSeq === 'number' &&
+      stageSeq !== this.roomService.getStageSeq(roomId)
+    );
+  }
+
+  private rejectStale(client: Socket, roomId: string, event?: string): void {
+    const stage = this.roomService.getStage(roomId);
+    this.logger.log(
+      `Rejected ${event ?? 'change'} from ${client.id} in room ${roomId}: old stageSeq`,
+    );
+    client.emit('action-rejected', {
+      reason: 'stale-stage',
+      stage,
+      message: '지금 단계에서는 바꿀 수 없어요.',
+    });
+    // 화면이 놓친 단계 전환을 따라잡게 지금 상태를 다시 보낸다
+    this.sendRoomSnapshot(client, roomId);
+  }
+
+  /**
+   * 들어온 사람(또는 sync-room 을 보낸 사람)에게 지금 방 상태를 다시 보낸다.
+   * 화면이 단계 번호가 건너뛴 것을 보면 이걸로 다시 맞춘다.
+   */
+  sendRoomSnapshot(client: Socket, roomId: string): void {
+    const room = this.roomService.getRoom(roomId);
+    if (!room) return;
+    // snapshot: 단계가 바뀐 것이 아니라 다시 보낸 것이다. 화면은 번호가 같으면 준비 표시를 풀지 않는다
+    client.emit('stage-changed', {
+      stage: room.stage,
+      updatedAt: Date.now(),
+      snapshot: true,
+      ...this.stageClock(roomId),
+    });
+    client.emit('initial-state-response', {
+      participants: Array.from(room.participants.values()),
+      locationInitial: room.locationInitial,
+      meetingAt: room.meetingAt,
+    });
+    client.emit('final-state-response', { roomId, finalState: room.final });
+    client.emit('ready-state-changed', {
+      readyCount: this.roomService.getParticipantReadyCount(roomId),
+      participantCount: this.roomService.getParticipantCount(roomId),
+    });
+    this.roomService.getStageState(roomId, client.id);
+  }
+
+  /** 누가 들어왔을 때. 아무도 없어서 멈췄던 마감 타이머를 다시 건다 */
+  resumeTimerOnConnect(server: Server, roomId: string): void {
+    if (this.roomService.resumeStageTimer(roomId))
+      server
+        .to(roomId)
+        .emit('stage-timer', this.roomService.getStageTimer(roomId));
+  }
+
+  /**
+   * recoordinate: 확정 전에 앞 단계로 돌아가 다시 고른다(E2E-17 재조율).
+   * 돌아가면 단계 번호가 올라 옛 화면의 준비(확정)는 받지 않는다.
+   */
+  handleRecoordinate(
+    server: Server,
+    client: Socket,
+    roomId: string,
+    userInfo: UserInfo,
+    payload: { stage?: unknown; stageSeq?: unknown },
+    order: Record<string, number>,
+  ) {
+    if (this.isStaleSeq(roomId, payload.stageSeq))
+      return this.rejectStale(client, roomId, 'recoordinate');
+    const target = typeof payload.stage === 'string' ? payload.stage : '';
+    const result = this.roomService.recoordinate(
+      roomId,
+      target,
+      order,
+      userInfo.userId,
+    );
+    if (result !== 'ok') {
+      client.emit('action-rejected', {
+        reason: `recoordinate-${result}`,
+        stage: this.roomService.getStage(roomId),
+        message:
+          result === 'limit'
+            ? `다시 고르기는 대기실마다 ${this.roomService.recoordinateMax}번까지 할 수 있어요.`
+            : result === 'user-limit'
+              ? `다시 고르기는 한 사람이 ${this.roomService.recoordinatePerUser}번까지 할 수 있어요.`
+              : RECOORDINATE_FAIL_MESSAGE[result],
+      });
+      return;
+    }
+    const name =
+      this.roomService.getParticipants(roomId).get(userInfo.userId)?.username ||
+      userInfo.username ||
+      '';
+    const what = RECOORDINATE_LABEL[target] ?? '앞 단계';
+    this.roomService.startStageClock(roomId);
+    this.roomService
+      .getEventEmitter()
+      .emit('request-initial-state', { roomId, stage: target });
+    server.to(roomId).emit('stage-changed', {
+      stage: target,
+      updatedAt: Date.now(),
+      reason: 'recoordinate',
+      by: name,
+      message: name
+        ? `${name}님이 ${what}를 다시 고르자고 했어요.`
+        : `${what}를 다시 골라요.`,
+      ...this.stageClock(roomId),
+    });
+    server.to(roomId).emit('final-state-response', {
+      roomId,
+      finalState: this.roomService.getFinalState(roomId),
+    });
+    server.to(roomId).emit('ready-state-changed', {
+      readyCount: 0,
+      participantCount: this.roomService.getParticipantCount(roomId),
+    });
+  }
+
+  /** extend-stage: 지금 단계 마감을 한 번 늘린다 */
+  handleExtendStage(
+    server: Server,
+    client: Socket,
+    roomId: string,
+    userInfo: UserInfo,
+    stageSeq?: unknown,
+  ) {
+    if (this.isStaleSeq(roomId, stageSeq))
+      return this.rejectStale(client, roomId, 'extend-stage');
+    const result = this.roomService.extendStage(roomId);
+    if (result !== 'ok') {
+      client.emit('action-rejected', {
+        reason: `extend-${result}`,
+        stage: this.roomService.getStage(roomId),
+        message: EXTEND_FAIL_MESSAGE[result],
+      });
+      client.emit('stage-timer', this.roomService.getStageTimer(roomId));
+      return;
+    }
+    const name =
+      this.roomService.getParticipants(roomId).get(userInfo.userId)?.username ||
+      userInfo.username ||
+      '';
+    this.logger.log(`User ${userInfo.userId} extended stage in room ${roomId}`);
+    server.to(roomId).emit('stage-timer', {
+      ...this.roomService.getStageTimer(roomId),
+      extendedBy: name,
+      message: name
+        ? `${name}님이 시간을 1분 늘렸어요.`
+        : '시간을 1분 늘렸어요.',
+    });
+  }
+
+  /**
+   * 단계 마감. 투표 단계는 낸 표로 넘어가고(안 낸 사람은 기권) 결과가 안 정해지면 같은 단계를 다시 한다.
+   * 다음이 저장(finish)인 마지막 단계는 자동 확정하지 않는다. 타이머를 멈추고 안내만 한다.
+   * 아무도 연결돼 있지 않으면 넘기지 않고 멈춘다. 누가 들어오면 다시 건다.
+   */
+  private handleStageDeadline<S extends string>(
+    server: Server,
+    prefix: string,
+    stageMap: Record<S, number>,
+  ) {
+    const emitter = this.roomService.getEventEmitter();
+    emitter.on(
+      'stage-deadline',
+      ({ roomId, stage }: { roomId: string; stage: S; stageSeq: number }) => {
+        if (!roomId.startsWith(prefix)) return;
+        if (this.roomService.getStage(roomId) !== stage) return;
+        // 모두 준비해 넘어가는 중이면 그쪽이 처리한다. 준비가 풀려 취소될 수 있으니 잠시 뒤 다시 본다
+        if (this.roomService.isLocked(roomId)) {
+          this.roomService.recheckDeadlineSoon(roomId);
+          return;
+        }
+        if (this.roomService.getConnectionCount(roomId) === 0) {
+          this.roomService.pauseStageTimer(roomId);
+          this.logger.log(`Paused stage timer in empty room ${roomId}`);
+          return;
+        }
+        const current = stageMap[stage];
+        const next = (Object.entries(stageMap) as [S, number][]).find(
+          (e) => e[1] === current + 1,
+        )?.[0];
+        if (next === 'finish') {
+          this.roomService.settleStageTimer(roomId);
+          server.to(roomId).emit('stage-timer', {
+            ...this.roomService.getStageTimer(roomId),
+            expired: true,
+            message: '시간이 지났어요. 모두 준비해야 약속이 정해져요.',
+          });
+          this.logger.log(`Deadline reached at last stage in room ${roomId}`);
+          return;
+        }
+        this.logger.log(`Deadline reached in room ${roomId} (stage ${stage})`);
+        server.to(roomId).emit('stage-timer', {
+          ...this.roomService.getStageTimer(roomId),
+          expired: true,
+          message: '시간이 끝나서 지금까지 고른 것으로 정할게요.',
+        });
+        emitter.emit('ready-state-completed', {
+          roomId,
+          stage,
+          byDeadline: true,
+        });
+      },
+    );
   }
 
   /**
@@ -228,9 +522,8 @@ export class RoomHandlers {
           roomId: roomId.split(':')[1],
           reason,
           message:
-            reason === 'participant-left'
-              ? '함께하던 친구가 나가서 대기실이 닫혔어요.'
-              : '이 대기실은 더 이상 진행할 수 없어요.',
+            DISSOLVED_MESSAGE[reason] ??
+            '이 대기실은 더 이상 진행할 수 없어요.',
         });
         server.in(roomId).disconnectSockets(true);
       },
@@ -311,6 +604,7 @@ export class RoomHandlers {
     persist: (roomId: string) => Promise<void>,
   ) {
     const emitter = this.roomService.getEventEmitter();
+    this.handleStageDeadline(server, prefix, stageMap);
     const finalStageNum = Math.max(...Object.values<number>(stageMap));
     const progress = async ({
       roomId,
@@ -362,9 +656,11 @@ export class RoomHandlers {
           );
           emitter.emit('request-initial-state', { roomId, stage: nextStage });
           this.roomService.resetParticipantsReadyState(roomId);
+          this.roomService.startStageClock(roomId);
           server.to(roomId).emit('stage-changed', {
             stage: nextStage,
             updatedAt: Date.now(),
+            ...this.stageClock(roomId),
           });
           server.to(roomId).emit('ready-state-changed', {
             readyCount: this.roomService.getParticipantReadyCount(roomId),
@@ -453,11 +749,14 @@ export class RoomHandlers {
     this.roomService
       .getEventEmitter()
       .emit('request-initial-state', { roomId, stage: retry.retryStage });
+    // 같은 단계를 다시 해도 새 라운드다. 단계 번호를 올리고 마감을 새로 건다
+    this.roomService.startStageClock(roomId);
     server.to(roomId).emit('stage-changed', {
       stage: retry.retryStage,
       updatedAt: Date.now(),
       reason: retry.reason,
       message: retry.message,
+      ...this.stageClock(roomId),
     });
     server.to(roomId).emit('ready-state-changed', {
       readyCount: 0,
@@ -601,8 +900,8 @@ export class RoomHandlers {
 
   private async persistInvitationResult(server: Server, roomId: string) {
     const id = roomId.slice('invitation:'.length);
-    // 숫자가 아닌 초대 id 는 Spring 에 보내도 404/400 이다. 방을 닫는다
-    if (!/^\d+$/.test(id))
+    // 숫자(1:1)나 g+숫자(그룹)가 아닌 초대 id 는 Spring 에 보내도 404/400 이다. 방을 닫는다
+    if (!INVITATION_ROOM_ID.test(id))
       throw new RoomClosedError(`Invalid invitation id ${id}`, 400);
     const final = this.roomService.getFinalState(roomId);
     const meetingAt = toKstOffsetDateTime(final?.date, final?.time);

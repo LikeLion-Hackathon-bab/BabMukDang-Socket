@@ -259,7 +259,12 @@ describe('게이트웨이 E2E (socket.io-client 3명)', () => {
 
   it('(g1) 공고 전체 흐름: 동시 투표, 장소·메뉴·식당 동점 재투표, Spring 저장 후 finish', async () => {
     const roomId = newRoomId();
-    expect(await seedAnnouncement(port, roomId, users)).toBe(201);
+    // 메뉴 제외는 최근 먹은 메뉴에서만 고를 수 있다
+    expect(
+      await seedAnnouncement(port, roomId, users, {
+        recentMenu: { [users[0]]: [{ code: '04017001', label: '된장찌개' }] },
+      }),
+    ).toBe(201);
     await join(roomId);
     const [a, b, c] = clients;
 
