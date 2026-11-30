@@ -26,7 +26,9 @@ const quiet = {
   warn: () => {},
   bind: () => ({ log: () => {} }),
 };
-const serverService = new ServerService(new HttpService(axios.create()));
+const serverService = new ServerService(
+  new HttpService(axios.create() as never),
+);
 
 type Sent = { to: string; ev: string; payload: any };
 function setup(timerMs = 300) {

@@ -98,7 +98,9 @@ async function setupSave(status: number, delayMs = 0) {
   spring.delayMs = delayMs;
   process.env.SPRING_API_SERVER = await spring.start();
   process.env.ROOM_RESULT_KEY = QA_ENV.ROOM_RESULT_KEY;
-  const serverService = new ServerService(new HttpService(axios.create()));
+  const serverService = new ServerService(
+    new HttpService(axios.create() as never),
+  );
   const store = new RoomStoreService(quietLogger as never, serverService);
   const ROOM = 'announcement:81';
   seedThree(store, ROOM, ['1', '2', '3']);
@@ -265,7 +267,9 @@ describe('409 채택값 (R2-9, R2-13)', () => {
     spring = new FakeSpring();
     process.env.SPRING_API_SERVER = (await spring.start()) + '/api/v1';
     process.env.ROOM_RESULT_KEY = QA_ENV.ROOM_RESULT_KEY;
-    const serverService = new ServerService(new HttpService(axios.create()));
+    const serverService = new ServerService(
+      new HttpService(axios.create() as never),
+    );
     const store = new RoomStoreService(quietLogger as never, serverService);
     const server = {
       to: () => ({ emit: () => {} }),
@@ -397,7 +401,9 @@ describe('409 채택값 (R2-9, R2-13)', () => {
 });
 
 describe('방 저장소 (R2-5, R2-11, R2-12, S3-(4), R2-6)', () => {
-  const serverService = new ServerService(new HttpService(axios.create()));
+  const serverService = new ServerService(
+    new HttpService(axios.create() as never),
+  );
 
   it('R2-5: 나간 직후 늦게 온 권위 시드는 나간 사람을 다시 넣지 않는다. 창이 지나면 넣는다', async () => {
     const store = new RoomStoreService(quietLogger as never, serverService);
@@ -542,7 +548,9 @@ describe('방 저장소 (R2-5, R2-11, R2-12, S3-(4), R2-6)', () => {
 });
 
 describe('게이트웨이 응답 범위 (R2-7, R2-8)', () => {
-  const serverService = new ServerService(new HttpService(axios.create()));
+  const serverService = new ServerService(
+    new HttpService(axios.create() as never),
+  );
 
   function fakeServer() {
     const sent: Array<{ to: string; ev: string; payload: unknown }> = [];

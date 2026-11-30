@@ -21,7 +21,9 @@ const quiet = {
   warn: () => {},
   bind: () => ({ log: () => {} }),
 };
-const serverService = new ServerService(new HttpService(axios.create()));
+const serverService = new ServerService(
+  new HttpService(axios.create() as never),
+);
 type Sent = { to: string; ev: string; payload: any };
 
 function setup() {
@@ -82,14 +84,14 @@ function roomAtRestaurant(store: RoomStoreService, roomId: string) {
     menuPerUserSelections: new Map([['김치찌개', new Set(['1', '2'])]]),
     maxMenusPerUser: 3,
     selectionDeadline: undefined,
-  } as never;
+  };
   room.restaurant = {
     initialRestaurants: [{ id: 'r1', name: '찌개집' }] as never,
     restaurantUserList: new Map([['1', 'r1']]),
-  } as never;
-  room.final.location = place as never;
+  };
+  room.final.location = place;
   room.final.excludeMenu = [{ code: '09', label: '회' }] as never;
-  room.final.menu = { code: '01', label: '김치찌개' } as never;
+  room.final.menu = { code: '01', label: '김치찌개' };
   room.final.restaurant = { id: 'r1', name: '찌개집' } as never;
   store.setStage(roomId, 'restaurant');
   store.startStageClock(roomId);
@@ -266,7 +268,7 @@ describe('재조율', () => {
     });
     const room = store.getRoom(ROOM)!;
     room.date = { pickedByUser: new Map([['1', ['2026-12-01']]]) };
-    room.time = { pickedByUser: new Map([['1', ['12:00–13:00']]]) } as never;
+    room.time = { pickedByUser: new Map([['1', ['12:00–13:00']]]) };
     room.final.date = '2026-12-01';
     room.final.time = '12:00–13:00';
     store.setStage(ROOM, 'location-vote');

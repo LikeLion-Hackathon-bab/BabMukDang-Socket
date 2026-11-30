@@ -36,7 +36,7 @@ function setup() {
   const add = (c: Socket, userId: string, placeName: string) =>
     handlers.handleAddLocationCandidate(
       c,
-      { placeName, lat: 1, lng: 2, address: placeName } as never,
+      { placeName, lat: 1, lng: 2, address: placeName },
       R,
       { userId, username: userId } as never,
     );

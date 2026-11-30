@@ -27,7 +27,9 @@ async function setup() {
   const spring = new FakeSpring();
   process.env.SPRING_API_SERVER = (await spring.start()) + '/api/v1';
   process.env.ROOM_RESULT_KEY = QA_ENV.ROOM_RESULT_KEY;
-  const serverService = new ServerService(new HttpService(axios.create()));
+  const serverService = new ServerService(
+    new HttpService(axios.create() as never),
+  );
   const store = new RoomStoreService(quietLogger as never, serverService);
   store.seedFromAnnouncement(ROOM, {
     announcementId: '77',
@@ -217,14 +219,14 @@ describe('공고 409 저장값 채택 (contracts/meeting-result.md)', () => {
         { id: 'S', name: '초밥집', lat: 37.5, lng: 127.1, address: '초밥로 1' },
       ],
       restaurantUserList: new Map(),
-    } as never;
+    };
     ctx.store.getFinalState(ROOM)!.restaurant = {
       id: 'D',
       name: '돈까스집',
       lat: 1,
       lng: 1,
       address: 'd',
-    } as never;
+    };
     ctx.readyAll();
     await sleep(3500);
     expect(ctx.stageChanges()).toEqual(['finish']);
@@ -250,7 +252,9 @@ async function makeInvitationRoom(INV: string, people: string[]) {
   const spring = new FakeSpring();
   process.env.SPRING_API_SERVER = (await spring.start()) + '/api/v1';
   process.env.ROOM_RESULT_KEY = QA_ENV.ROOM_RESULT_KEY;
-  const serverService = new ServerService(new HttpService(axios.create()));
+  const serverService = new ServerService(
+    new HttpService(axios.create() as never),
+  );
   const store = new RoomStoreService(quietLogger as never, serverService);
   store.seedFromInvitation(INV, {
     invitationId: INV.slice('invitation:'.length),

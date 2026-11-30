@@ -92,7 +92,7 @@ describe('room lock (S1, S4)', () => {
     process.env.SPRING_API_SERVER = (await spring.start()) + '/api/v1';
     process.env.ROOM_RESULT_KEY = QA_ENV.ROOM_RESULT_KEY;
     try {
-      const ss = new ServerService(new HttpService(axios.create()));
+      const ss = new ServerService(new HttpService(axios.create() as never));
       const store = new RoomStoreService(quiet as never, ss);
       const ROOM = 'announcement:77';
       store.seedFromAnnouncement(ROOM, {
@@ -115,7 +115,7 @@ describe('room lock (S1, S4)', () => {
           { id: 'B', name: 'B집', lat: 0, lng: 0 },
         ],
         restaurantUserList: new Map(),
-      } as never;
+      };
       users.forEach((u) => rs.pickRestaurant(ROOM, u, 'A'));
       const emitted: Array<{ ev: string; p: unknown }> = [];
       const server = {

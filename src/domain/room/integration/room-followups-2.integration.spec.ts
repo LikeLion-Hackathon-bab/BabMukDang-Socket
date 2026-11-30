@@ -28,7 +28,9 @@ const quiet = {
   warn: () => {},
   bind: () => ({ log: () => {} }),
 };
-const serverService = new ServerService(new HttpService(axios.create()));
+const serverService = new ServerService(
+  new HttpService(axios.create() as never),
+);
 
 function seed(store: RoomStoreService, roomId: string, users: string[]) {
   store.seedFromAnnouncement(roomId, {
@@ -199,7 +201,7 @@ describe('FU-8 장소 이름 검사', () => {
     const ROOM = 'announcement:400';
     seed(store, ROOM, ['1']);
     store.setStage(ROOM, 'location');
-    const h = new LocationHandlers(quiet as never, svc as never);
+    const h = new LocationHandlers(quiet as never, svc);
     const { server, sent } = fakeServer();
     h.server = server;
     const out: Array<{ ev: string; payload: unknown }> = [];
@@ -210,7 +212,7 @@ describe('FU-8 장소 이름 검사', () => {
     const add = (placeName: string) =>
       h.handleAddLocationCandidate(
         client,
-        { placeName, lat: 37, lng: 127, address: 'a' } as never,
+        { placeName, lat: 37, lng: 127, address: 'a' },
         ROOM,
         { userId: '1', username: '1' } as never,
       );

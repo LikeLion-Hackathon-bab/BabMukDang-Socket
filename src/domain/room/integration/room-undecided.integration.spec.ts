@@ -23,7 +23,9 @@ const quiet = {
   warn: () => {},
   bind: () => ({ log: () => {} }),
 };
-const serverService = new ServerService(new HttpService(axios.create()));
+const serverService = new ServerService(
+  new HttpService(axios.create() as never),
+);
 
 function seed(store: RoomStoreService, roomId: string, users: string[]) {
   store.seedFromAnnouncement(roomId, {
@@ -117,10 +119,10 @@ describe('V1-4 메뉴가 정해지지 않으면 식당 단계로 가지 않는�
       return [{ code: '04017001', label: '된장찌개' }] as never;
     });
     let searches = 0;
-    global.fetch = (() => {
+    global.fetch = () => {
       searches++;
       return Promise.resolve(new Response('bad', { status: 400 }));
-    }) as never;
+    };
     const { sent } = handlers(store);
     store.getStageState(ROOM);
     store.updateParticipantReadyState(ROOM, '1', true);
@@ -235,10 +237,10 @@ describe('V1-2 식당 검색 실패 뒤 첫 성공은 방 전체로', () => {
     store.getFinalState(ROOM)!.menu = {
       code: '01',
       label: '김치찌개',
-    } as never;
+    };
     const { sent } = handlers(store);
     let fail = true;
-    global.fetch = (async () => {
+    global.fetch = async () => {
       await sleep(100);
       if (fail) return new Response('x', { status: 500 });
       return new Response(
@@ -247,7 +249,7 @@ describe('V1-2 식당 검색 실패 뒤 첫 성공은 방 전체로', () => {
         }),
         { status: 200 },
       );
-    }) as never;
+    };
     store.getStageState(ROOM);
     store.getStageState(ROOM, 'sock-2');
     store.getStageState(ROOM, 'sock-3');
