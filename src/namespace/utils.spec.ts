@@ -17,6 +17,12 @@ describe('verifyToken (재리뷰 R2-4)', () => {
     const t = jwt.sign({ sub: '7', typ: 'refresh' }, { expiresIn: '1h' });
     expect(() => verifyToken(t, jwt)).toThrow();
   });
+  it('typ 가 붙은 다른 종류 토큰과 sub 없는 토큰은 거부한다', () => {
+    const other = jwt.sign({ sub: '7', typ: 'invite' }, { expiresIn: '1h' });
+    expect(() => verifyToken(other, jwt)).toThrow();
+    const noSub = jwt.sign({ role: 'ROLE_MEMBER' }, { expiresIn: '1h' });
+    expect(() => verifyToken(noSub, jwt)).toThrow();
+  });
   it('exp 없는 토큰은 거부한다', () => {
     const t = jwt.sign({ sub: '7' });
     expect(() => verifyToken(t, jwt)).toThrow();
