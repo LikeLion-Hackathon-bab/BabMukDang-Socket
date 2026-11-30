@@ -64,6 +64,10 @@ export interface RoomStore {
   chatSeq?: number;
   /** 사람마다 다시 고르기를 쓴 횟수(userId → 횟수) */
   recoordinatedBy?: Record<string, number>;
+  /** AI 메뉴 다시 추천받기를 쓴 횟수(#155) */
+  menuRerolls?: number;
+  /** 다시 추천받기 전에 메뉴판에 올랐던 메뉴(code·label). 새 메뉴판에서 뺀다(#155) */
+  menuShown?: { code: string; label: string }[];
   /** 마지막 확인 단계에서 마감돼 타이머를 멈춤. 다시 들어와도 새로 걸지 않는다 */
   timerSettled?: boolean;
 }
