@@ -17,6 +17,13 @@ export class RestaurantService extends BaseService<RestaurantStore> {
   private readonly inflight = new Map<string, Promise<RestaurantStore>>();
   /** 검색 실패를 방 전체에 알렸고 아직 성공하지 못한 방 */
   private readonly searchFailed = new Set<string>();
+  /** 검색이 실패한 시각. 이 간격 안에는 다시 검색하지 않는다(재접속·sync-room 반복으로 할당량을 쓰지 않게) */
+  private readonly lastFailAt = new Map<string, number>();
+  searchRetryMs = 10_000;
+  private coolingDown(roomId: string): boolean {
+    const at = this.lastFailAt.get(roomId);
+    return at !== undefined && Date.now() - at < this.searchRetryMs;
+  }
   /** Kakao 검색 시간 제한. 응답이 없으면 실패로 끝내 D2 안내가 나가게 한다(M4) */
   searchTimeoutMs = 5000;
   constructor(readonly roomStore: RoomStoreService) {
@@ -54,6 +61,23 @@ export class RestaurantService extends BaseService<RestaurantStore> {
         target?: string;
       }) => {
         if (stage !== 'restaurant') return;
+        // 방금 실패했으면 다시 검색하지 않고 요청한 사람에게만 빈 후보를 보낸다(방 전체 안내도 다시 하지 않는다)
+        if (
+          !this.roomStore.getRoom(roomId)?.restaurant &&
+          this.coolingDown(roomId)
+        ) {
+          eventEmitter.emit('initial-state-response', {
+            roomId,
+            target,
+            stage,
+            initialState: {
+              initialRestaurants: [],
+              restaurantUserList: [],
+              searchFailed: true,
+            },
+          });
+          return;
+        }
         void this.getStepState(roomId)
           .then((initialState) => {
             // 검색 실패를 방 전체에 알린 뒤 첫 성공은 방 전체로 보낸다.
@@ -122,6 +146,8 @@ export class RestaurantService extends BaseService<RestaurantStore> {
     // 같은 방의 Kakao 검색이 진행 중이면 그 결과를 같이 쓴다. 단계 진입 직후 재접속하면
     // 검색이 두 번 돌아 늦게 끝난 쪽이 후보·선택을 덮거나 실패를 방송했다(M3, followups FU-1)
     let pending = this.inflight.get(roomId);
+    if (!pending && this.coolingDown(roomId))
+      throw new Error('Restaurant search is cooling down after a failure');
     if (!pending) {
       pending = this.createInitialState(roomId)
         .then((state) => {
@@ -131,6 +157,7 @@ export class RestaurantService extends BaseService<RestaurantStore> {
             !room.restaurant
           ) {
             room.restaurant = state;
+            this.lastFailAt.delete(roomId);
             // 재시작 뒤 검색을 다시 하지 않도록 목록도 저장한다(#75)
             this.roomStore.bump(room);
           }
@@ -155,6 +182,7 @@ export class RestaurantService extends BaseService<RestaurantStore> {
     if (room.stage !== 'restaurant' || room.restaurant) return;
     this.logger.error(`Restaurant search failed for room ${roomId}`);
     this.searchFailed.add(roomId);
+    this.lastFailAt.set(roomId, Date.now());
     const eventEmitter = this.roomStore.getEventEmitter();
     eventEmitter.emit('initial-state-response', {
       roomId,

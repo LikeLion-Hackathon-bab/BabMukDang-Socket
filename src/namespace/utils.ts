@@ -3,6 +3,10 @@ import { Socket } from 'socket.io';
 import type { UserInfo } from 'src/domain/common/types';
 import { JwtService } from '@nestjs/jwt';
 import { TokenDto } from 'src/domain/common/types/jwt';
+import {
+  MEMBER_RECHECK_MS,
+  type MemberStatusChecker,
+} from 'src/domain/common/member-status';
 
 // ===== 컨텍스트 =====
 export const getWsCtx = (client: Socket) => {
@@ -30,8 +34,15 @@ export const verifyToken = (
       secret: process.env.JWT_SECRET,
       algorithms: ['HS256', 'HS384', 'HS512'],
     });
-    // 리프레시 토큰(typ:"refresh", 같은 키·sub)과 만료 없는 토큰은 받지 않는다(재리뷰 R2-4)
-    if (!verify || verify.typ === 'refresh' || typeof verify.exp !== 'number') {
+    // 리프레시 토큰(typ:"refresh", 같은 키·sub)과 만료 없는 토큰은 받지 않는다(재리뷰 R2-4).
+    // Spring 처럼 typ 가 있는 토큰은 모두 access 가 아니다. sub 가 없으면 사용자를 알 수 없다
+    if (
+      !verify ||
+      verify.typ !== undefined ||
+      typeof verify.exp !== 'number' ||
+      typeof verify.sub !== 'string' ||
+      verify.sub.length === 0
+    ) {
       throw new UnauthorizedException('인증이 유효하지 않습니다.');
     }
     return verify;
@@ -108,4 +119,50 @@ export async function admitToRoom(
   } catch {
     next(pending());
   }
+}
+
+// ===== 회원 상태 =====
+/** 정지·탈퇴·모든 기기 로그아웃한 회원. Client 는 'Unauthorized' 로 시작하면 연결 거부로 본다(isDeniedConnectError). 로그아웃은 다음 Spring API 응답(401/403)에서 일어난다 */
+export const MEMBER_NOT_ACTIVE = 'Unauthorized: member not active';
+
+/** Spring 에 회원 상태를 물어본 뒤 방에 넣는다. Spring 이 답하지 않으면 막지 않는다 */
+export async function admitActiveMember(
+  checker: Pick<MemberStatusChecker, 'check'>,
+  token: string,
+  store: RoomAdmission,
+  socket: Socket,
+  roomId: string,
+  userId: string,
+  next: (err?: Error) => void,
+): Promise<void> {
+  if ((await checker.check(token)) === 'revoked')
+    return next(new Error(MEMBER_NOT_ACTIVE));
+  return admitToRoom(store, socket, roomId, userId, next);
+}
+
+/**
+ * 열린 연결도 주기적으로 회원 상태를 다시 본다. 정지·로그아웃되면 연결을 끊는다.
+ * 연결이 끊기면 타이머를 지운다.
+ */
+export function watchMemberStatus(
+  socket: Socket,
+  checker: Pick<MemberStatusChecker, 'check'>,
+  everyMs: number = MEMBER_RECHECK_MS,
+): void {
+  const auth = socket.handshake?.auth as Record<string, unknown> | undefined;
+  const token = typeof auth?.token === 'string' ? auth.token : undefined;
+  if (!token || !socket.connected) return;
+  const timer = setInterval(() => {
+    if (!socket.connected) return clearInterval(timer);
+    void checker.check(token).then((r) => {
+      if (r !== 'revoked' || !socket.connected) return;
+      socket.emit('session-revoked', {
+        reason: 'member-not-active',
+        message: '로그인 정보가 바뀌어 연결을 끊었어요. 다시 로그인해 주세요.',
+      });
+      socket.disconnect(true);
+    });
+  }, everyMs);
+  timer.unref?.();
+  socket.once('disconnect', () => clearInterval(timer));
 }
