@@ -1,0 +1,100 @@
+name: Security
+
+# PR: 새로 들어오는 의존성 취약점과 비밀값만 본다(30초 안팎).
+# CodeQL은 무거워서 PR마다 돌리지 않고 main push와 매주 한 번 돈다. 결과는 Security 탭.
+on:
+  pull_request:
+    branches: ['main']
+  push:
+    branches: ['main']
+  schedule:
+    - cron: '0 18 * * 0' # 매주 월요일 03:00 KST
+  # 머지 큐를 켜고 이 검사를 필수로 두면 큐의 합본에서도 돌아야 한다
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  pr-scan:
+    name: deps and secrets
+    if: github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # 비밀값 스캔: 이번 PR(또는 push)에 들어온 커밋만 본다. 예전 기록은 보지 않는다.
+      # gitleaks는 MIT 라이선스 CLI다. 유료 라이선스가 필요한 gitleaks-action은 쓰지 않는다.
+      - name: 비밀값 스캔 (gitleaks)
+        env:
+          GITLEAKS_VERSION: 8.21.2
+          RANGE_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          RANGE_HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+          tgz="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -sSfL -o "$tgz" "$base/$tgz"
+          curl -sSfL -o checksums.txt "$base/gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+          grep " $tgz\$" checksums.txt | sha256sum -c -
+          tar -xzf "$tgz" gitleaks
+          cd "$GITHUB_WORKSPACE"
+          if [ -z "$RANGE_BASE" ] || ! git cat-file -e "$RANGE_BASE^{commit}" 2>/dev/null; then
+            opts="-1 $RANGE_HEAD"
+          else
+            opts="$RANGE_BASE..$RANGE_HEAD"
+          fi
+          "$RUNNER_TEMP/gitleaks" git --no-banner --redact --log-opts="$opts" .
+
+      # 의존성 검사는 저장소의 Dependency graph가 켜져 있어야 돈다. 꺼져 있으면 건너뛴다.
+      - name: Dependency graph 확인
+        id: graph
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/${GITHUB_REPOSITORY}/dependency-graph/sbom" --silent 2>/dev/null; then
+            echo "on=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "on=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Dependency graph가 꺼져 있어 의존성 검사를 건너뜁니다. Settings > Code security에서 켜면 돕니다."
+          fi
+
+      # 이번 PR이 high 이상 취약점이 있는 의존성을 새로 넣거나 올리면 실패한다.
+      - name: 의존성 취약점 검사
+        if: github.event_name == 'pull_request' && steps.graph.outputs.on == 'true'
+        uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high
+
+  codeql:
+    name: codeql (${{ matrix.language }})
+    if: github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [javascript-typescript, actions]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@v3
+        with:
+          category: /language:${{ matrix.language }}

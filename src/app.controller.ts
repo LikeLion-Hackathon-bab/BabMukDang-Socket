@@ -10,7 +10,10 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { RoomKeyGuard } from './room-key.guard';
-import { RoomStoreService } from './domain/room/services/room.service';
+import {
+  RoomStoreService,
+  toDissolveReason,
+} from './domain/room/services/room.service';
 import {
   AnnouncementRequestDto,
   InvitationRequestDto,
@@ -65,6 +68,9 @@ export class AppController {
   async leaveAnnouncement(
     @Param('announcementId') announcementId: string,
     @Body() body: LeaveRoomDto,
+    // 작성자가 공고를 취소하면 Spring 이 ?reason=announcement-canceled 를 붙인다.
+    // 본문이 아니라 쿼리로 받는다: 본문의 모르는 칸은 옛 서버가 400으로 막는다(forbidNonWhitelisted)
+    @Query('reason') reason?: string,
   ) {
     // 복원 대기 중이면 그 방을 먼저 되살리고, 못 읽으면 미뤄 둔다(리뷰 S3-(4), FU-6)
     return {
@@ -72,6 +78,7 @@ export class AppController {
         `announcement:${announcementId}`,
         String(body.userId),
         body.dissolve === true,
+        toDissolveReason(reason),
       ),
     };
   }

@@ -108,6 +108,11 @@ export function classifySaveError(e: unknown): MeetingSaveError {
   );
 }
 
+/** 그룹 초대 방 id("g" + 숫자). 1:1 초대 방 id 는 숫자만 */
+export const GROUP_ROOM_ID = /^g(\d+)$/;
+/** 초대 방 id 로 쓸 수 있는 값: 1:1(숫자) 또는 그룹(g + 숫자) */
+export const INVITATION_ROOM_ID = /^g?\d+$/;
+
 export interface InvitationMeetingResult {
   meetingAt: string; // 오프셋 포함 ISO 8601 (예: 2026-12-01T13:00:00+09:00)
   location: string;
@@ -219,11 +224,20 @@ export class ServerService {
     );
   }
 
-  /** contracts/invitation-result.md */
+  /**
+   * contracts/invitation-result.md
+   * 1:1 초대 방(invitation:12)은 초대 id, 그룹 초대 방(invitation:g3)은 그룹 id 로 저장한다(TimeToEat#399).
+   */
   async saveInvitationResult(
     invitationId: string,
     result: InvitationMeetingResult,
   ): Promise<InvitationMeetingResult | undefined> {
+    const group = GROUP_ROOM_ID.exec(invitationId);
+    if (group)
+      return this.postRoomResult<InvitationMeetingResult>(
+        '/api/v1/meetings/invitation-groups/' + group[1] + '/result',
+        { groupId: Number(group[1]), ...result },
+      );
     return this.postRoomResult<InvitationMeetingResult>(
       '/api/v1/meetings/invitations/' +
         encodeURIComponent(invitationId) +
