@@ -10,11 +10,13 @@ describe('RestaurantService 검색', () => {
   let server: http.Server;
   let calls = 0;
   let delayMs = 0;
+  let lastUrl = '';
   beforeEach(async () => {
     calls = 0;
     delayMs = 0;
     server = http.createServer((req, res) => {
       calls++;
+      lastUrl = req.url ?? '';
       const t = setTimeout(() => {
         res.setHeader('content-type', 'application/json');
         res.end(
@@ -211,5 +213,29 @@ describe('RestaurantService 검색', () => {
       const state = await svc.getStepState(roomId);
       expect(state!.initialRestaurants.map((r) => r.id)).toEqual(['k1']);
     });
+  });
+
+  it('만남 장소가 있으면 2km 안에서 가까운 순으로 찾는다', async () => {
+    const { store, svc, roomId } = setup();
+    store.getFinalState(roomId)!.location = {
+      lat: 37.5003,
+      lng: 127.0359,
+    } as never;
+    await svc.getStepState(roomId);
+    const q = new URL(lastUrl, 'http://x').searchParams;
+    expect(q.get('query')).toBe('초밥');
+    expect(q.get('category_group_code')).toBe('FD6');
+    expect(q.get('x')).toBe('127.0359');
+    expect(q.get('y')).toBe('37.5003');
+    expect(q.get('radius')).toBe('2000');
+    expect(q.get('sort')).toBe('distance');
+  });
+
+  it('만남 장소 좌표가 없으면 반경 없이 정확도순으로 찾는다', async () => {
+    const { svc, roomId } = setup();
+    await svc.getStepState(roomId);
+    const q = new URL(lastUrl, 'http://x').searchParams;
+    expect(q.get('radius')).toBeNull();
+    expect(q.get('sort')).toBe('accuracy');
   });
 });
