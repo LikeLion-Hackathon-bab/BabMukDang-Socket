@@ -7,7 +7,7 @@ import { HttpService } from '@nestjs/axios';
 import axios from 'axios';
 import type { INestApplication } from '@nestjs/common';
 import type { Server } from 'socket.io';
-import { RoomStoreService } from '../services/room.service';
+import { READY_COUNTDOWN_MS, RoomStoreService } from '../services/room.service';
 import { ServerService } from '../services/server.service';
 import { RoomHandlers } from '../gateway/room.gateway';
 import { RestaurantService } from 'src/domain/restaurant/services/restaurant.service';
@@ -130,7 +130,7 @@ describe('room lock (S1, S4)', () => {
       ).handleAutoProgressAnnouncement(server);
       spring.delayMs = 3000;
       users.forEach((u) => store.updateParticipantReadyState(ROOM, u, true));
-      await sleep(3300);
+      await sleep(READY_COUNTDOWN_MS + 300);
       expect(store.isLocked(ROOM)).toBe(true);
       expect(store.updateParticipantReadyState(ROOM, '11', false)).toBe(false);
       rs.pickRestaurant(ROOM, '11', 'B');

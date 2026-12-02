@@ -60,6 +60,12 @@ export function toDissolveReason(value: unknown): DissolveReason {
   return value === 'announcement-canceled' ? value : 'participant-left';
 }
 
+/**
+ * 전원 준비 뒤 다음 단계로 넘어가기까지 기다리는 시간(ms).
+ * 그사이 준비를 풀면 넘어가지 않는다. 화면의 'n초 후 이동'과 같은 값이어야 한다(Client READY_COUNTDOWN_SEC).
+ */
+export const READY_COUNTDOWN_MS = 2000;
+
 @Injectable()
 export class RoomStoreService
   implements OnApplicationBootstrap, OnModuleDestroy
@@ -414,7 +420,7 @@ export class RoomStoreService
     return this.transitioning.has(roomId);
   }
 
-  /** 전원 준비 뒤 3초 카운트다운 중 */
+  /** 전원 준비 뒤 카운트다운(READY_COUNTDOWN_MS) 중 */
   isCountingDown(roomId: Id): boolean {
     return this.rooms.get(roomId)?.timeout !== undefined;
   }
@@ -971,7 +977,7 @@ export class RoomStoreService
             stage: room.stage,
           });
         }
-      }, 3000);
+      }, READY_COUNTDOWN_MS);
     }
     return true;
   }

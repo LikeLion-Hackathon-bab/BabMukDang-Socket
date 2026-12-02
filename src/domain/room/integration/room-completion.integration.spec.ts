@@ -7,7 +7,7 @@
 import { HttpService } from '@nestjs/axios';
 import axios from 'axios';
 import type { Server } from 'socket.io';
-import { RoomStoreService } from '../services/room.service';
+import { READY_COUNTDOWN_MS, RoomStoreService } from '../services/room.service';
 import { ServerService } from '../services/server.service';
 import { RoomHandlers } from '../gateway/room.gateway';
 import { FakeSpring, QA_ENV, sleep } from './harness';
@@ -100,7 +100,7 @@ describe('완료 전이와 Spring 저장', () => {
     ctx = await setup();
     ctx.spring.delayMs = 4000;
     ctx.readyAll();
-    await sleep(3300); // 3초 카운트다운 → 저장 요청 시작
+    await sleep(READY_COUNTDOWN_MS + 300); // 카운트다운 → 저장 요청 시작
     expect(ctx.spring.calls).toHaveLength(1);
     // 재연결·연타로 같은 사용자가 준비를 다시 보냄
     ctx.store.updateParticipantReadyState(ROOM, '11', true);
@@ -129,7 +129,7 @@ describe('완료 전이와 Spring 저장', () => {
     ctx = await setup();
     ctx.spring.delayMs = 5600;
     ctx.readyAll();
-    await sleep(3000 + 5400);
+    await sleep(READY_COUNTDOWN_MS + 5400);
     expect(ctx.count('meeting-save-failed')).toBe(1);
     expect(ctx.store.getStage(ROOM)).toBe('restaurant');
     await sleep(400); // Spring 은 늦게나마 커밋
