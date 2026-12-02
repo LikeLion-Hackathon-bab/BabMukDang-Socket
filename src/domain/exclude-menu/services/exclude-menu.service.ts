@@ -40,11 +40,16 @@ export class ExcludeMenuService extends BaseService<ExcludeMenuStore> {
       }) => {
         if (stage !== 'exclude-menu') return;
         this.logger.log(`Initialized exclude-menu state for room ${roomId}`);
+        const room = this.roomStore.getRoom(roomId);
         const recentMenu: Map<string, MenuRecommendation[]> =
-          this.roomStore.getRoom(roomId)?.recentMenu ?? new Map();
+          room?.recentMenu ?? new Map();
+        // 다시 들어온 사람도 자기가 뺀 메뉴를 그대로 보도록, 사람마다 '그 사람이 뺀 메뉴'를 함께 보낸다.
+        // menu-exclusion-updated 와 같은 기준(뺀 사람)이다
+        const exclusions = room?.excludeMenu?.userExclusions;
         const initialState = Array.from(recentMenu.keys()).map((userId) => ({
           userId,
           menuList: recentMenu.get(userId),
+          excludedMenuList: Array.from(exclusions?.get(userId)?.values() ?? []),
         }));
         emitter.emit('initial-state-response', {
           roomId,
