@@ -19,6 +19,7 @@ import {
   INVITATION_ROOM_ID,
   RoomClosedError,
   ServerService,
+  restaurantPlaceOf,
 } from '../services/server.service';
 import {
   fromOffsetDateTime,
@@ -930,6 +931,7 @@ export class RoomHandlers {
     const stored = await this.serverService.saveConfirmedRestaurant(
       roomId.slice('announcement:'.length),
       restaurant,
+      restaurantPlaceOf(final.restaurant),
     );
     // 기다리는 동안 해산·재시드됐으면 옛 값(409 채택값 포함)을 새 방에 방송하지 않는다(재리뷰 R2-1)
     if (this.roomService.getRoom(roomId) !== room) return;
@@ -975,10 +977,12 @@ export class RoomHandlers {
       location: final.location,
       restaurant: final.restaurant,
     });
+    const restaurantPlace = restaurantPlaceOf(final.restaurant);
     const stored = await this.serverService.saveInvitationResult(id, {
       meetingAt,
       location,
       restaurant,
+      ...(restaurantPlace && { restaurantPlace }),
     });
     if (this.roomService.getRoom(roomId) !== room) return;
     // 보낸 값으로 고정한다(S1)

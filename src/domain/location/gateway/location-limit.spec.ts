@@ -45,7 +45,7 @@ function setup() {
     userId: string,
     p: { placeName: string; lat: number; lng: number; address: string },
   ) =>
-    handlers.handleAddLocationCandidate(c, p as never, R, {
+    handlers.handleAddLocationCandidate(c, p, R, {
       userId,
       username: userId,
     } as never);
