@@ -199,6 +199,8 @@ export function buildMenuBallot(
       t: m.tier ?? 0,
       r: aiRank.get(m.code) ?? Number.MAX_SAFE_INTEGER,
     }))
+    // 참여자가 싫어하는 쪽(점수 < 0)인 식당 종류 메뉴는 먼저 올리지 않는다
+    .filter((x) => x.s >= 0)
     .sort((a, b) => b.s - a.s || a.t - b.t || a.r - b.r || a.i - b.i)
     .forEach(({ m }) => take(m, aiRank.has(m.code), true));
   // 추천 여부를 후보마다 붙여 화면이 'AI가 메뉴 추천을 했어요!' 를 판단하게 한다(#54)

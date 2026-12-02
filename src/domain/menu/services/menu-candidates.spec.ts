@@ -291,6 +291,19 @@ describe('메뉴 투표 후보: 식사 메뉴와 참여자 취향', () => {
       expect(labels[0]).toContain('새우');
     });
 
+    it('참여자가 싫어하는 쪽 식당 종류 메뉴는 먼저 올리지 않는다', () => {
+      const out = buildMenuBallot(
+        [],
+        [],
+        undefined,
+        [{ customDislikes: ['장어'] }],
+        placeMenus('eel'),
+      );
+      expect(out.map((m) => m.label)).not.toContain('장어덮밥');
+      expect(out.map((m) => m.label)).not.toContain('장어초밥');
+      expect(out[0].fitsPlace).toBe(true); // 해물·생선은 그대로
+    });
+
     it('식당이 아니면(빈 목록) 예전과 같다', () => {
       expect(buildMenuBallot(ai, [], undefined, [], [])).toEqual(
         buildMenuBallot(ai),

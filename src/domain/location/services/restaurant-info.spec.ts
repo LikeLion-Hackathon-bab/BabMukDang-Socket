@@ -1,4 +1,5 @@
-import { restaurantInfoOf } from './location.service';
+import { LocationService, restaurantInfoOf } from './location.service';
+import { RoomStoreService } from 'src/domain/room/services/room.service';
 
 describe('장소 후보의 식당 정보(restaurantInfoOf)', () => {
   it('식당이면 우리 식당 종류와 카카오 id·장소 주소만 남기고 분류 원문은 버린다', () => {
@@ -46,5 +47,38 @@ describe('장소 후보의 식당 정보(restaurantInfoOf)', () => {
         categoryGroupCode: 'X'.repeat(20),
       }),
     ).toEqual({});
+  });
+
+  it('지도에서 먼저 넣은 같은 장소를 검색으로 다시 넣으면 식당 정보만 채운다', () => {
+    const quiet = { log: () => {}, error: () => {}, warn: () => {} };
+    const store = new RoomStoreService(quiet as never, {} as never);
+    const svc = new LocationService(store);
+    const roomId = 'announcement:7';
+    store.ensureRoom(roomId);
+    store.setStage(roomId, 'location');
+    const base = {
+      roomId,
+      placeName: '스시집',
+      lat: 37,
+      lng: 127,
+      address: '서울',
+    };
+    svc.addCandidate({ ...base, userId: '1' });
+    const { duplicateOf } = svc.addCandidate({
+      ...base,
+      userId: '2',
+      restaurant: restaurantInfoOf({
+        categoryName: '음식점 > 일식 > 초밥,롤',
+        categoryGroupCode: 'FD6',
+        placeId: '9',
+      }),
+    });
+    expect(duplicateOf).toBeDefined();
+    const list = svc.getCandidates(roomId);
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({
+      placeType: { key: 'sushi' },
+      placeId: '9',
+    });
   });
 });

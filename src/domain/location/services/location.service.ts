@@ -430,7 +430,12 @@ export class LocationService extends BaseService<LocationStore> {
     address: string;
     userId: string;
     restaurant?: Pick<LocationCandidate, 'placeType' | 'placeId' | 'placeUrl'>;
-  }): { replaced?: LocationCandidate; duplicateOf?: LocationCandidate } {
+  }): {
+    replaced?: LocationCandidate;
+    duplicateOf?: LocationCandidate;
+    /** 같은 장소 후보에 식당 정보를 새로 채웠다 */
+    enriched?: boolean;
+  } {
     const state = this.getStepState(roomId);
     let replaced: LocationCandidate | undefined;
 
@@ -440,7 +445,16 @@ export class LocationService extends BaseService<LocationStore> {
           isSamePlace(c, { placeName, lat, lng, address }),
         )
       : undefined;
-    if (duplicateOf) return { duplicateOf };
+    if (duplicateOf) {
+      // 지도에서 먼저 넣은 같은 장소를 검색으로 다시 넣으면 식당 정보만 채운다
+      if (!duplicateOf.placeType && restaurant.placeType) {
+        this.updateStepState(roomId, () =>
+          Object.assign(duplicateOf, restaurant),
+        );
+        return { duplicateOf, enriched: true };
+      }
+      return { duplicateOf };
+    }
 
     // 동일한 userId가 이미 후보를 2개 추가했다면, 가장 새로운 후보를 삭제하고 새로 들어온 후보로 대체
     if (state) {

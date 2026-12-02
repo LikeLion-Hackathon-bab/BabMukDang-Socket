@@ -92,7 +92,10 @@ export class RestaurantService extends BaseService<RestaurantStore> {
           return;
         }
         void this.getStepState(roomId)
-          .then((initialState) => {
+          .then(async (initialState) => {
+            // 약속 장소만 남기고 검색이 실패했던 방이면 다시 찾는다. 찾으면 방 전체에 새 목록을 보낸다
+            if (await this.retryPendingSearch(roomId))
+              this.searchFailed.add(roomId);
             // 검색 실패를 방 전체에 알린 뒤 첫 성공은 방 전체로 보낸다.
             // 다시 들어온 사람에게만 가면 나머지는 빈 화면에 남는다(재리뷰 V1-2)
             const toAll = this.searchFailed.delete(roomId);
@@ -249,21 +252,27 @@ export class RestaurantService extends BaseService<RestaurantStore> {
     const pinned = this.pinnedRestaurant(roomId);
     let found: Restaurant[];
     try {
-      found = await this.searchRestaurant(menuLabel, latitude, longitude).then(
-        (res) =>
-          res.documents.map((place) => ({
-            ...place,
-            name: place.place_name,
-            lat: Number(place.y),
-            lng: Number(place.x),
-          })),
-      );
+      found = await this.searchNear(menuLabel, latitude, longitude);
     } catch (error) {
       if (!pinned) throw error;
+      // 약속 장소 식당은 고를 수 있게 남기고, 검색은 잠시 뒤 다시 한다(searchPending).
+      // 실패 안내와 잠깐 쉬기는 검색이 아예 실패했을 때와 같다
       this.logger.warn(
         `Restaurant search failed, keeping meeting place only: ${String(error)}`,
       );
-      found = [];
+      this.lastFailAt.set(roomId, Date.now());
+      this.roomStore.getEventEmitter().emit('room-notice', {
+        roomId,
+        reason: 'search-failed',
+        stage: 'restaurant',
+        message:
+          '주변 식당을 불러오지 못했어요. 약속 장소 식당은 고를 수 있고, 잠시 뒤 다시 들어오면 다시 찾아요.',
+      });
+      return {
+        initialRestaurants: [pinned],
+        restaurantUserList: new Map(),
+        searchPending: true,
+      };
     }
     const initialRestaurants = pinned
       ? [pinned, ...found.filter((r) => !isPinnedPlace(r, pinned))]
@@ -272,6 +281,61 @@ export class RestaurantService extends BaseService<RestaurantStore> {
       initialRestaurants,
       restaurantUserList: new Map(),
     };
+  }
+
+  private async searchNear(
+    menuLabel: string,
+    latitude?: number,
+    longitude?: number,
+  ): Promise<Restaurant[]> {
+    const res = await this.searchRestaurant(menuLabel, latitude, longitude);
+    return res.documents.map((place) => ({
+      ...place,
+      name: place.place_name,
+      lat: Number(place.y),
+      lng: Number(place.x),
+    }));
+  }
+
+  /**
+   * 약속 장소 식당만 두고 검색이 실패했던 방이면 다시 검색해 뒤에 붙인다. 고른 표는 그대로 둔다.
+   * 다시 실패하면 잠깐 쉬었다가 다음 요청 때 또 한다. 붙였으면 true
+   */
+  private retryPending: Map<string, Promise<boolean>> = new Map();
+  async retryPendingSearch(roomId: string): Promise<boolean> {
+    const room = this.roomStore.getRoom(roomId);
+    const state = room?.restaurant;
+    if (!room || !state?.searchPending || this.coolingDown(roomId))
+      return false;
+    let running = this.retryPending.get(roomId);
+    if (!running) {
+      running = this.searchNear(
+        room.final?.menu?.label ?? '',
+        room.final?.location?.lat,
+        room.final?.location?.lng,
+      )
+        .then((found) => {
+          if (this.roomStore.getRoom(roomId) !== room) return false;
+          if (room.restaurant !== state || !state.searchPending) return false;
+          const pinned = state.initialRestaurants.filter((r) => r.pinned);
+          state.initialRestaurants = [
+            ...pinned,
+            ...found.filter((r) => !pinned.some((p) => isPinnedPlace(r, p))),
+          ];
+          delete state.searchPending;
+          this.lastFailAt.delete(roomId);
+          this.roomStore.bump(room);
+          return true;
+        })
+        .catch((error: unknown) => {
+          this.logger.warn(`Restaurant search retry failed: ${String(error)}`);
+          this.lastFailAt.set(roomId, Date.now());
+          return false;
+        })
+        .finally(() => this.retryPending.delete(roomId));
+      this.retryPending.set(roomId, running);
+    }
+    return running;
   }
 
   /** 약속 장소가 식당(placeType 있음)이면 식당 후보 모양으로 바꾼다. 아니면 undefined */

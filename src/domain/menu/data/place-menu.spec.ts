@@ -1,9 +1,4 @@
-import {
-  knownPlaceType,
-  PLACE_KINDS,
-  placeMenus,
-  placeTypeOf,
-} from './place-menu';
+import { PLACE_KINDS, placeMenus, placeTypeOf } from './place-menu';
 import { isMealMenu } from '../services/menu-candidates';
 
 describe('식당 종류 표', () => {
@@ -35,6 +30,7 @@ describe('식당 종류 표', () => {
       // 식당이 아닌 곳은 종류가 없다
       ['교통,수송 > 지하철,전철 > 수도권2호선', 'SW8', undefined],
       ['', '', undefined],
+      ['', 'FD6', undefined], // 그룹 코드만으로는 식당이 아니다
     ];
     for (const [name, group, key] of cases)
       expect([name, placeTypeOf(name, group)?.key]).toEqual([name, key]);
@@ -74,10 +70,5 @@ describe('식당 종류 표', () => {
         expect([code, isMealMenu(code)]).toEqual([code, true]);
       }
     }
-  });
-
-  it('화면이 보낸 종류 key 는 표에 있는 것만 받는다', () => {
-    expect(knownPlaceType('sushi')).toEqual({ key: 'sushi', label: '초밥·롤' });
-    expect(knownPlaceType('<script>')).toBeUndefined();
   });
 });

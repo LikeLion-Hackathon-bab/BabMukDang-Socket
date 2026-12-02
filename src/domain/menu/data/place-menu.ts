@@ -238,6 +238,8 @@ export function placeTypeOf(
 ): PlaceType | undefined {
   const name = typeof categoryName === 'string' ? categoryName.trim() : '';
   const group = typeof groupCode === 'string' ? groupCode.trim() : '';
+  // 분류 이름이 없으면 그룹 코드만으로 식당이라고 보지 않는다
+  if (!name) return undefined;
   const isFood =
     RESTAURANT_GROUP_CODES.has(group) || /^(음식점|카페)(\s*>|$)/.test(name);
   if (!isFood) return undefined;
@@ -254,13 +256,6 @@ export function placeTypeOf(
     return { key: cafe.key, label: cafe.label };
   }
   return { ...UNKNOWN_RESTAURANT };
-}
-
-/** 화면이 보낸 placeType 은 믿지 않는다. 우리 표에 있는 key 만 받아 label 을 표에서 다시 붙인다 */
-export function knownPlaceType(key: unknown): PlaceType | undefined {
-  if (key === UNKNOWN_RESTAURANT.key) return { ...UNKNOWN_RESTAURANT };
-  const kind = typeof key === 'string' ? BY_KEY.get(key) : undefined;
-  return kind ? { key: kind.key, label: kind.label } : undefined;
 }
 
 /**
