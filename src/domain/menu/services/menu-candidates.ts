@@ -143,6 +143,7 @@ export function buildMenuBallot(
   excluded: Array<Partial<MenuRecommendation>> = [],
   size = MENU_BALLOT_SIZE,
   tastes: MemberTaste[] = [],
+  placeFirst: Array<MenuRecommendation & { tier?: number }> = [],
 ): MenuRecommendation[] {
   const excludedKeys = new Set(
     excluded.flatMap((e) => [e?.code, e?.label]).filter(Boolean) as string[],
@@ -150,7 +151,11 @@ export function buildMenuBallot(
   const out: MenuRecommendation[] = [];
   const seenCodes = new Set<string>();
   const seenLabels = new Set<string>();
-  const take = (m: Partial<MenuRecommendation>, fromAi: boolean) => {
+  const take = (
+    m: Partial<MenuRecommendation>,
+    fromAi: boolean,
+    fitsPlace = false,
+  ) => {
     if (out.length >= size || !isBallotMenu(m)) return;
     const code = m.code!.trim();
     const label = m.label!.trim();
@@ -159,7 +164,11 @@ export function buildMenuBallot(
     if (!isMealMenu(code) || blockedByAllergy({ code, label }, tastes)) return;
     seenCodes.add(code);
     seenLabels.add(label);
-    out.push({ code, label, recommended: fromAi });
+    out.push(
+      fitsPlace
+        ? { code, label, recommended: fromAi, fitsPlace: true }
+        : { code, label, recommended: fromAi },
+    );
   };
   // 취향 점수가 높은 순. sort 는 안정 정렬이라 같은 점수면 추천 순서가 그대로다
   const ranked = (recommended ?? [])
@@ -174,6 +183,26 @@ export function buildMenuBallot(
     }))
     .sort((a, b) => b.s - a.s || a.i - b.i)
     .map((x) => x.m);
+  // 약속 장소가 식당이면 그 식당 종류에 맞는 메뉴를 먼저 올린다.
+  // 그 안에서는 취향 점수, 좁은 종류 먼저(tier), AI 추천 순서, 표 순서 차례로 줄 세운다.
+  // 모자란 자리는 아래 AI 추천·기본 메뉴로 채운다
+  const aiRank = new Map<string, number>();
+  ranked.forEach((m, i) => {
+    const code = String(m?.code ?? '').trim();
+    if (code && !aiRank.has(code)) aiRank.set(code, i);
+  });
+  placeFirst
+    .map((m, i) => ({
+      m,
+      i,
+      s: tasteScore(m.code, tastes, m.label),
+      t: m.tier ?? 0,
+      r: aiRank.get(m.code) ?? Number.MAX_SAFE_INTEGER,
+    }))
+    // 참여자가 싫어하는 쪽(점수 < 0)인 식당 종류 메뉴는 먼저 올리지 않는다
+    .filter((x) => x.s >= 0)
+    .sort((a, b) => b.s - a.s || a.t - b.t || a.r - b.r || a.i - b.i)
+    .forEach(({ m }) => take(m, aiRank.has(m.code), true));
   // 추천 여부를 후보마다 붙여 화면이 'AI가 메뉴 추천을 했어요!' 를 판단하게 한다(#54)
   ranked.forEach((m) => take(m, true));
   FALLBACK_MENUS.forEach((m) => take(m, false));

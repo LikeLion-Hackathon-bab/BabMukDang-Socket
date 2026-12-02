@@ -8,7 +8,10 @@ import type {
 } from '../dto/request.dto';
 import type { LocationCandidate } from '../types/location.type';
 import { WsRoom, WsUser } from 'src/domain/common/websoket.decorator';
-import { LocationService } from '../services/location.service';
+import {
+  LocationService,
+  restaurantInfoOf,
+} from '../services/location.service';
 import { Server } from 'socket.io';
 
 @Injectable()
@@ -41,15 +44,18 @@ export class LocationHandlers {
       return;
     }
 
-    const { replaced, duplicateOf } = this.locationService.addCandidate({
-      roomId,
-      placeName,
-      lat,
-      lng,
-      // 화면은 주소를 빼고 보낼 수 있다(ws-payload validLocation 도 빈 문자열로 본다)
-      address: address ?? '',
-      userId: userInfo.userId,
-    });
+    const { replaced, duplicateOf, enriched } =
+      this.locationService.addCandidate({
+        roomId,
+        placeName,
+        lat,
+        lng,
+        // 화면은 주소를 빼고 보낼 수 있다(ws-payload validLocation 도 빈 문자열로 본다)
+        address: address ?? '',
+        userId: userInfo.userId,
+        // 식당이면 식당 종류를 붙여 둔다. 메뉴판·식당 고르기 단계가 쓴다
+        restaurant: restaurantInfoOf(payload),
+      });
 
     if (duplicateOf) {
       // 새 후보를 만들지 않았다. 넣은 사람에게만 알리고, 목록은 그대로 다시 준다(#153)
@@ -58,7 +64,8 @@ export class LocationHandlers {
         placeName: duplicateOf.placeName,
         message: '이미 후보에 있는 장소예요. 투표 때 그 장소를 골라 주세요.',
       });
-      client.emit(
+      // 식당 정보를 새로 채웠으면 방 전체에, 아니면 넣은 사람에게만 목록을 다시 준다
+      (enriched ? this.server.to(roomId) : client).emit(
         'location-candidate-added',
         this.locationService.getCandidates(roomId),
       );

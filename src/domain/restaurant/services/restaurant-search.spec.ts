@@ -135,6 +135,86 @@ describe('RestaurantService 검색', () => {
     expect(calls).toBe(before + 1);
   });
 
+  describe('약속 장소가 식당일 때', () => {
+    const pinPlace = (store: RoomStoreService, roomId: string) => {
+      store.getFinalState(roomId)!.location = {
+        id: 'c1',
+        placeName: '초밥집',
+        lat: 37,
+        lng: 127,
+        address: '서울 어딘가',
+        placeType: { key: 'sushi', label: '초밥·롤' },
+        placeId: '777',
+        placeUrl: 'https://place.map.kakao.com/777',
+      };
+    };
+
+    it('그 식당을 맨 앞에 두고, 검색 결과의 같은 식당(이름 같고 30m 안)은 한 번만 보인다', async () => {
+      const { store, svc, roomId } = setup();
+      pinPlace(store, roomId);
+      const state = await svc.getStepState(roomId);
+      const list = state!.initialRestaurants;
+      expect(list[0]).toMatchObject({
+        id: '777',
+        place_name: '초밥집',
+        category_name: '초밥·롤',
+        place_url: 'https://place.map.kakao.com/777',
+        pinned: true,
+      });
+      // 모의 검색 결과 k1 도 '초밥집'(127, 37) 이라 같은 곳으로 보고 뺀다
+      expect(list).toHaveLength(1);
+    });
+
+    it('검색이 실패해도 그 식당은 고를 수 있고, 잠시 뒤 다시 찾아 뒤에 붙인다(고른 표 유지)', async () => {
+      const { store, svc, roomId, sent, em } = setup();
+      pinPlace(store, roomId);
+      store.getFinalState(roomId)!.location!.placeName = '다른집';
+      const good = process.env.KAKAO_LOCAL_BASE_URL;
+      process.env.KAKAO_LOCAL_BASE_URL = 'http://127.0.0.1:1';
+      const state = await svc.getStepState(roomId);
+      expect(state!.initialRestaurants.map((r) => r.id)).toEqual(['777']);
+      expect(state!.searchPending).toBe(true);
+      expect(sent.some((s) => s.ev === 'notice')).toBe(true);
+      state!.restaurantUserList.set('1', '777');
+      // 쉬는 동안은 다시 찾지 않는다
+      expect(await svc.retryPendingSearch(roomId)).toBe(false);
+      // 쉬는 시간이 지난 뒤 들어오면 다시 찾아 방 전체에 보낸다
+      (svc as unknown as { lastFailAt: Map<string, number> }).lastFailAt.set(
+        roomId,
+        0,
+      );
+      process.env.KAKAO_LOCAL_BASE_URL = good;
+      sent.length = 0;
+      em.emit('request-initial-state', {
+        roomId,
+        stage: 'restaurant',
+        target: 'x',
+      });
+      await new Promise((r) => setTimeout(r, 200));
+      const after = store.getRoom(roomId)!.restaurant!;
+      expect(after.initialRestaurants.map((r) => r.id)).toEqual(['777', 'k1']);
+      expect(after.searchPending).toBeUndefined();
+      expect(after.restaurantUserList.get('1')).toBe('777');
+      const init = sent.find((s) => s.ev === 'initial')!.payload as {
+        target?: string;
+      };
+      expect(init.target).toBeUndefined();
+    });
+
+    it('식당이 아니면(placeType 없음) 예전처럼 검색 결과만', async () => {
+      const { store, svc, roomId } = setup();
+      store.getFinalState(roomId)!.location = {
+        id: 'c2',
+        placeName: '강남역',
+        lat: 37.5,
+        lng: 127.02,
+        address: '',
+      };
+      const state = await svc.getStepState(roomId);
+      expect(state!.initialRestaurants.map((r) => r.id)).toEqual(['k1']);
+    });
+  });
+
   it('만남 장소가 있으면 2km 안에서 가까운 순으로 찾는다', async () => {
     const { store, svc, roomId } = setup();
     store.getFinalState(roomId)!.location = {

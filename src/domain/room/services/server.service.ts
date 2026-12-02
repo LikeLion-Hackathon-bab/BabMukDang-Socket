@@ -143,7 +143,9 @@ export function restaurantPlaceOf(
   )
     return undefined;
   const place: RestaurantPlace = { lat, lng };
-  const placeId = text(typeof r.id === 'number' ? String(r.id) : r.id, 64);
+  // 카카오 장소 id 는 숫자다. 약속 장소를 앞에 둔 식당(id 'place-…')처럼 다른 값은 보내지 않는다
+  const rawId = text(typeof r.id === 'number' ? String(r.id) : r.id, 64);
+  const placeId = rawId && /^\d+$/.test(rawId) ? rawId : undefined;
   const address = text(r.road_address_name, 255) ?? text(r.address_name, 255);
   const placeUrl = text(r.place_url, 512);
   if (placeId) place.placeId = placeId;

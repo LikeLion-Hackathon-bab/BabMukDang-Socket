@@ -10,6 +10,7 @@ import {
   MENU_BALLOT_SIZE,
   MENU_RECOMMEND_TOP_K,
 } from './menu-candidates';
+import { placeMenus } from '../data/place-menu';
 
 @Injectable()
 export class MenuService extends BaseService<MenuStore> {
@@ -85,9 +86,21 @@ export class MenuService extends BaseService<MenuStore> {
         menuPerUserSelections: this.getAllUserSelectionsSerialized(roomId),
         // 남은 다시 추천받기 횟수. 0이면 화면이 버튼을 숨긴다(#155)
         rerollsLeft: this.roomStore.menuRerollsLeft(roomId),
+        // 약속 장소가 식당이면 이름과 식당 종류. 화면이 "OO(초밥·롤)에 맞춘 메뉴" 안내를 띄운다
+        place: this.placeOf(roomId),
       },
     });
   }
+  /** 약속 장소가 종류를 아는 식당이면 {placeName, label}. 아니면 undefined */
+  private placeOf(
+    roomId: string,
+  ): { placeName: string; label: string } | undefined {
+    const location = this.roomStore.getFinalState(roomId)?.location;
+    if (!location?.placeType || placeMenus(location.placeType.key).length === 0)
+      return undefined;
+    return { placeName: location.placeName, label: location.placeType.label };
+  }
+
   /**
    * 상태를 가져옵니다
    */
@@ -317,11 +330,16 @@ export class MenuService extends BaseService<MenuStore> {
     const excluded = this.roomStore.getFinalState(roomId)?.excludeMenu ?? [];
     // 다시 추천받기면 앞에 보인 메뉴를 빼고 만든다. 모자라면 앞의 메뉴로 채운다(#155)
     const shown = room?.menuShown ?? [];
+    // 약속 장소가 식당이면 그 식당 종류에 맞는 메뉴를 먼저 올린다(식당이 아니면 빈 목록)
+    const placeFirst = placeMenus(
+      this.roomStore.getFinalState(roomId)?.location?.placeType?.key,
+    );
     let availableMenus = buildMenuBallot(
       menus,
       [...excluded, ...shown],
       undefined,
       tastes,
+      placeFirst,
     );
     if (shown.length > 0 && availableMenus.length < MENU_BALLOT_SIZE) {
       const refill = buildMenuBallot(
@@ -329,6 +347,7 @@ export class MenuService extends BaseService<MenuStore> {
         [...excluded, ...availableMenus],
         MENU_BALLOT_SIZE - availableMenus.length,
         tastes,
+        placeFirst,
       );
       availableMenus = [...availableMenus, ...refill];
     }

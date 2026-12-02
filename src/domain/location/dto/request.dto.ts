@@ -6,6 +6,11 @@ export interface AddLocationCandidateDto {
   lat: number;
   lng: number;
   address?: string;
+  /** 카카오 장소 검색 결과의 id·place_url·category_name·category_group_code. 식당 맞춤 메뉴에 쓴다(없어도 된다) */
+  placeId?: string;
+  placeUrl?: string;
+  categoryName?: string;
+  categoryGroupCode?: string;
 }
 
 /** remove-location, vote-location */
