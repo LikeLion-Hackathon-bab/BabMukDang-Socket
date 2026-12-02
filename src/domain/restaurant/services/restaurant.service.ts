@@ -6,6 +6,9 @@ import type { RoomStore } from 'src/domain/room/types/room.type';
 import { AnnouncementStage } from 'src/domain/common/types/stage';
 import { InvitationStage } from 'src/domain/common/types/stage';
 
+/** 만남 장소에서 식당을 찾는 반경(m). 걸어서 25분 안쪽 */
+export const RESTAURANT_SEARCH_RADIUS_M = 2000;
+
 type RestaurantSearchResult = {
   documents: Array<{ id: string; place_name: string; x: string; y: string }>;
 };
@@ -267,12 +270,18 @@ export class RestaurantService extends BaseService<RestaurantStore> {
     const query: Record<string, string> = {
       query: menuLabel || '',
       category_group_code: 'FD6',
-      radius: '10000',
-      sort: 'accuracy',
+      size: '15',
     };
+    // 만남 장소를 알면 걸어서 갈 거리(2km) 안에서 가까운 순으로 찾는다.
+    // 예전에는 반경 10km·정확도순이라 다른 구 식당이 섞이고 지도가 서울 전체로 넓어졌다.
+    // 가까운 순이라 식당이 많은 곳은 결과가 자연히 1km 안으로 모인다.
     if (latitude && longitude) {
       query.x = String(longitude);
       query.y = String(latitude);
+      query.radius = String(RESTAURANT_SEARCH_RADIUS_M);
+      query.sort = 'distance';
+    } else {
+      query.sort = 'accuracy';
     }
     if (address) {
       query.address = address;
