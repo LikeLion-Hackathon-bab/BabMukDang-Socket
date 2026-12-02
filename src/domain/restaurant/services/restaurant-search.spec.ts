@@ -132,4 +132,57 @@ describe('RestaurantService 검색', () => {
     await new Promise((r) => setTimeout(r, 300));
     expect(calls).toBe(before + 1);
   });
+
+  describe('약속 장소가 식당일 때', () => {
+    const pinPlace = (store: RoomStoreService, roomId: string) => {
+      store.getFinalState(roomId)!.location = {
+        id: 'c1',
+        placeName: '초밥집',
+        lat: 37,
+        lng: 127,
+        address: '서울 어딘가',
+        placeType: { key: 'sushi', label: '초밥·롤' },
+        placeId: '777',
+        placeUrl: 'https://place.map.kakao.com/777',
+      };
+    };
+
+    it('그 식당을 맨 앞에 두고, 검색 결과의 같은 식당(이름 같고 30m 안)은 한 번만 보인다', async () => {
+      const { store, svc, roomId } = setup();
+      pinPlace(store, roomId);
+      const state = await svc.getStepState(roomId);
+      const list = state!.initialRestaurants;
+      expect(list[0]).toMatchObject({
+        id: '777',
+        place_name: '초밥집',
+        category_name: '초밥·롤',
+        place_url: 'https://place.map.kakao.com/777',
+        pinned: true,
+      });
+      // 모의 검색 결과 k1 도 '초밥집'(127, 37) 이라 같은 곳으로 보고 뺀다
+      expect(list).toHaveLength(1);
+    });
+
+    it('검색이 실패해도 그 식당 하나로 단계를 이어 간다', async () => {
+      const { store, svc, roomId, sent } = setup();
+      pinPlace(store, roomId);
+      process.env.KAKAO_LOCAL_BASE_URL = 'http://127.0.0.1:1';
+      const state = await svc.getStepState(roomId);
+      expect(state!.initialRestaurants.map((r) => r.id)).toEqual(['777']);
+      expect(sent.some((s) => s.ev === 'notice')).toBe(false);
+    });
+
+    it('식당이 아니면(placeType 없음) 예전처럼 검색 결과만', async () => {
+      const { store, svc, roomId } = setup();
+      store.getFinalState(roomId)!.location = {
+        id: 'c2',
+        placeName: '강남역',
+        lat: 37.5,
+        lng: 127.02,
+        address: '',
+      };
+      const state = await svc.getStepState(roomId);
+      expect(state!.initialRestaurants.map((r) => r.id)).toEqual(['k1']);
+    });
+  });
 });

@@ -16,4 +16,6 @@ export interface Restaurant {
   phone?: string;
   lat: number;
   lng: number;
+  /** 약속 장소로 고른 식당이라 맨 앞에 둔 후보 */
+  pinned?: boolean;
 }

@@ -1,6 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { BaseService } from 'src/domain/common/base.service';
 import { Restaurant, RestaurantStore } from '../types/restaurant.type';
+import {
+  distanceMeters,
+  SAME_PLACE_METERS,
+} from 'src/domain/location/services/location.service';
 import { RoomStoreService } from 'src/domain/room/services/room.service';
 import type { RoomStore } from 'src/domain/room/types/room.type';
 import { AnnouncementStage } from 'src/domain/common/types/stage';
@@ -9,6 +13,15 @@ import { InvitationStage } from 'src/domain/common/types/stage';
 type RestaurantSearchResult = {
   documents: Array<{ id: string; place_name: string; x: string; y: string }>;
 };
+
+/** 검색 결과가 맨 앞에 둔 약속 장소 식당과 같은 곳인가(같은 카카오 id, 또는 같은 이름에 30m 안) */
+function isPinnedPlace(r: Restaurant, pinned: Restaurant): boolean {
+  if (String(r.id) === String(pinned.id)) return true;
+  const name = (v: unknown) =>
+    typeof v === 'string' ? v.trim().replace(/\s+/g, ' ') : '';
+  if (name(r.name) === '' || name(r.name) !== name(pinned.name)) return false;
+  return distanceMeters(r, pinned) <= SAME_PLACE_METERS;
+}
 
 @Injectable()
 export class RestaurantService extends BaseService<RestaurantStore> {
@@ -232,22 +245,55 @@ export class RestaurantService extends BaseService<RestaurantStore> {
     }
     const latitude = this.roomStore.getRoom(roomId)?.final?.location?.lat;
     const longitude = this.roomStore.getRoom(roomId)?.final?.location?.lng;
-    const initialRestaurants: Restaurant[] = await this.searchRestaurant(
-      menuLabel,
-      latitude,
-      longitude,
-    ).then((res) =>
-      res.documents.map((place) => ({
-        ...place,
-        name: place.place_name,
-        lat: Number(place.y),
-        lng: Number(place.x),
-      })),
-    );
+    // 약속 장소로 식당을 골랐으면 그 식당을 맨 앞에 둔다. 검색이 실패해도 그 식당은 고를 수 있다
+    const pinned = this.pinnedRestaurant(roomId);
+    let found: Restaurant[];
+    try {
+      found = await this.searchRestaurant(menuLabel, latitude, longitude).then(
+        (res) =>
+          res.documents.map((place) => ({
+            ...place,
+            name: place.place_name,
+            lat: Number(place.y),
+            lng: Number(place.x),
+          })),
+      );
+    } catch (error) {
+      if (!pinned) throw error;
+      this.logger.warn(
+        `Restaurant search failed, keeping meeting place only: ${String(error)}`,
+      );
+      found = [];
+    }
+    const initialRestaurants = pinned
+      ? [pinned, ...found.filter((r) => !isPinnedPlace(r, pinned))]
+      : found;
     return {
       initialRestaurants,
       restaurantUserList: new Map(),
     };
+  }
+
+  /** 약속 장소가 식당(placeType 있음)이면 식당 후보 모양으로 바꾼다. 아니면 undefined */
+  private pinnedRestaurant(roomId: string): Restaurant | undefined {
+    const loc = this.roomStore.getFinalState(roomId)?.location;
+    if (!loc?.placeType) return undefined;
+    if (!Number.isFinite(loc.lat) || !Number.isFinite(loc.lng))
+      return undefined;
+    return {
+      id: loc.placeId ?? `place-${loc.id}`,
+      name: loc.placeName,
+      place_name: loc.placeName,
+      category_name: loc.placeType.label,
+      road_address_name: loc.address,
+      address_name: loc.address,
+      ...(loc.placeUrl ? { place_url: loc.placeUrl } : {}),
+      lat: loc.lat,
+      lng: loc.lng,
+      x: String(loc.lng),
+      y: String(loc.lat),
+      pinned: true,
+    } as Restaurant;
   }
 
   private async searchRestaurant(
