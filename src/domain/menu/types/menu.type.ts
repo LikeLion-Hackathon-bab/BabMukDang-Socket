@@ -26,6 +26,8 @@ export interface MenuRecommendation {
   label: string;
   /** 메뉴판에서 AI 추천으로 온 후보면 true, 기본 메뉴로 채운 후보면 false */
   recommended?: boolean;
+  /** 약속 장소가 식당일 때 그 식당 종류에 맞춰 먼저 올린 메뉴면 true */
+  fitsPlace?: boolean;
 }
 
 // recommendations": [

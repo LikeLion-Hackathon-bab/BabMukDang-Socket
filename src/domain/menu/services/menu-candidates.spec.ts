@@ -7,6 +7,8 @@ import {
   MENU_BALLOT_SIZE,
   tasteScore,
 } from './menu-candidates';
+import { placeMenus } from '../data/place-menu';
+import { MENU_PROFILE } from '../data/menu-profile';
 
 const food = (n: number) =>
   Array.from({ length: n }, (_, i) => ({
@@ -226,5 +228,73 @@ describe('메뉴 투표 후보: 식사 메뉴와 참여자 취향', () => {
         '계란말이',
       ),
     ).toBe(1);
+  });
+
+  describe('약속 장소가 식당일 때(식당 종류 메뉴 먼저)', () => {
+    const sushi = placeMenus('sushi');
+    const ai = [
+      { code: '04017001', label: '된장찌개' },
+      { code: '01016010', label: '연어롤' },
+      { code: '02011029', label: '짬뽕' },
+    ];
+
+    it('식당 종류 메뉴로 메뉴판을 먼저 채우고 fitsPlace 를 붙인다', () => {
+      const out = buildMenuBallot(ai, [], undefined, [], sushi);
+      expect(out).toHaveLength(MENU_BALLOT_SIZE);
+      expect(out.every((m) => m.fitsPlace)).toBe(true);
+      // AI 도 추천한 연어롤은 같은 점수 안에서 앞으로, recommended 도 유지
+      expect(out[0]).toEqual({
+        code: '01016010',
+        label: '연어롤',
+        recommended: true,
+        fitsPlace: true,
+      });
+      expect(out.map((m) => m.label)).not.toContain('된장찌개');
+    });
+
+    it('AI 가 넓은 종류(일식) 메뉴를 추천해도 그 식당 종류(초밥) 메뉴가 먼저다', () => {
+      const out = buildMenuBallot(
+        [{ code: '10012003', label: '돈가스' }],
+        [],
+        undefined,
+        [],
+        sushi,
+      );
+      expect(out.map((m) => m.label)).not.toContain('돈가스');
+      expect(out[0].label).toBe('모둠초밥');
+    });
+
+    it('식당 종류 메뉴가 모자라면 AI 추천·기본 메뉴로 채운다', () => {
+      const eel = placeMenus('eel'); // 장어 2개 + 해물·생선
+      const out = buildMenuBallot(ai, [], undefined, [], eel.slice(0, 2));
+      expect(out.slice(0, 2).map((m) => m.label)).toEqual([
+        '장어덮밥',
+        '장어초밥',
+      ]);
+      expect(out.slice(2).every((m) => !m.fitsPlace)).toBe(true);
+      expect(out[2].label).toBe('된장찌개');
+      expect(out).toHaveLength(MENU_BALLOT_SIZE);
+    });
+
+    it('제외한 메뉴·알레르기 메뉴는 식당 종류 메뉴여도 빼고, 취향 점수가 높은 것을 앞에 둔다', () => {
+      const out = buildMenuBallot(
+        [],
+        [{ code: '96010006', label: '모둠초밥' }],
+        undefined,
+        [{ allergies: ['90020010'], customLikes: ['새우'] }],
+        sushi,
+      );
+      const labels = out.map((m) => m.label);
+      expect(labels).not.toContain('모둠초밥');
+      for (const m of out)
+        expect(MENU_PROFILE[m.code]?.a ?? []).not.toContain('90020010');
+      expect(labels[0]).toContain('새우');
+    });
+
+    it('식당이 아니면(빈 목록) 예전과 같다', () => {
+      expect(buildMenuBallot(ai, [], undefined, [], [])).toEqual(
+        buildMenuBallot(ai),
+      );
+    });
   });
 });
