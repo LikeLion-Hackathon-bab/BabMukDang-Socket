@@ -8,6 +8,40 @@ import {
   InvitationStage,
 } from 'src/domain/common/types/stage';
 import { RoomStoreService } from 'src/domain/room/services/room.service';
+import { placeTypeOf } from 'src/domain/menu/data/place-menu';
+
+/** 카카오 장소 페이지 주소. 다른 주소는 받지 않는다(화면이 링크로 연다) */
+const KAKAO_PLACE_URL = /^https?:\/\/place\.map\.kakao\.com\/\d{1,20}$/;
+
+/**
+ * 장소 검색 결과가 식당·카페면 우리 식당 종류와 카카오 장소 id·주소를 돌려준다. 아니면 빈 값.
+ * 카카오 분류 원문(category_name)은 여기서 종류 key 로 바꾸고 저장하지 않는다.
+ * 지도에서 직접 고른 위치·옛 화면은 이 값들을 보내지 않으니 지금처럼 동작한다.
+ */
+export function restaurantInfoOf(
+  payload: unknown,
+): Pick<LocationCandidate, 'placeType' | 'placeId' | 'placeUrl'> {
+  if (!payload || typeof payload !== 'object') return {};
+  const p = payload as Record<string, unknown>;
+  const categoryName =
+    typeof p.categoryName === 'string' && p.categoryName.length <= 100
+      ? p.categoryName
+      : undefined;
+  const groupCode =
+    typeof p.categoryGroupCode === 'string' && p.categoryGroupCode.length <= 10
+      ? p.categoryGroupCode
+      : undefined;
+  const placeType = placeTypeOf(categoryName, groupCode);
+  if (!placeType) return {};
+  const out: Pick<LocationCandidate, 'placeType' | 'placeId' | 'placeUrl'> = {
+    placeType,
+  };
+  if (typeof p.placeId === 'string' && /^\d{1,20}$/.test(p.placeId))
+    out.placeId = p.placeId;
+  if (typeof p.placeUrl === 'string' && KAKAO_PLACE_URL.test(p.placeUrl))
+    out.placeUrl = p.placeUrl;
+  return out;
+}
 
 /** 같은 장소로 보는 거리(m). 지하철역 출구·건물 입구처럼 좌표가 조금 다른 경우를 묶는다 */
 export const SAME_PLACE_METERS = 30;
@@ -387,6 +421,7 @@ export class LocationService extends BaseService<LocationStore> {
     lng,
     address,
     userId,
+    restaurant = {},
   }: {
     roomId: string;
     placeName: string;
@@ -394,6 +429,7 @@ export class LocationService extends BaseService<LocationStore> {
     lng: number;
     address: string;
     userId: string;
+    restaurant?: Pick<LocationCandidate, 'placeType' | 'placeId' | 'placeUrl'>;
   }): { replaced?: LocationCandidate; duplicateOf?: LocationCandidate } {
     const state = this.getStepState(roomId);
     let replaced: LocationCandidate | undefined;
@@ -433,6 +469,7 @@ export class LocationService extends BaseService<LocationStore> {
       lat,
       lng,
       address,
+      ...restaurant,
     };
     this.updateStepState(roomId, (state) => {
       state.candidates.set(candidateId, candidate);

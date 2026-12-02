@@ -8,7 +8,10 @@ import type {
 } from '../dto/request.dto';
 import type { LocationCandidate } from '../types/location.type';
 import { WsRoom, WsUser } from 'src/domain/common/websoket.decorator';
-import { LocationService } from '../services/location.service';
+import {
+  LocationService,
+  restaurantInfoOf,
+} from '../services/location.service';
 import { Server } from 'socket.io';
 
 @Injectable()
@@ -49,6 +52,8 @@ export class LocationHandlers {
       // 화면은 주소를 빼고 보낼 수 있다(ws-payload validLocation 도 빈 문자열로 본다)
       address: address ?? '',
       userId: userInfo.userId,
+      // 식당이면 식당 종류를 붙여 둔다. 메뉴판·식당 고르기 단계가 쓴다
+      restaurant: restaurantInfoOf(payload),
     });
 
     if (duplicateOf) {
