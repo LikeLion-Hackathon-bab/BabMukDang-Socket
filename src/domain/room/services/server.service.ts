@@ -30,10 +30,7 @@ export class RoomClosedError extends Error {
  * - rejected: 키가 틀리거나(401/403) 저장 주소·키가 설정되지 않음. 운영 설정 문제라 다시 해도 안 된다
  */
 export type MeetingSaveFailReason =
-  | 'timeout'
-  | 'server'
-  | 'incomplete'
-  | 'rejected';
+  'timeout' | 'server' | 'incomplete' | 'rejected';
 
 export class MeetingSaveError extends Error {
   constructor(
