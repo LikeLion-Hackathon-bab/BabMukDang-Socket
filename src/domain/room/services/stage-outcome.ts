@@ -6,11 +6,7 @@ import type { RoomStore } from '../types/room.type';
  * 기존 stage-changed 이벤트에 reason·message 필드를 더해 알린다(하위 호환).
  */
 export type StageRetryReason =
-  | 'tie'
-  | 'no-votes'
-  | 'no-candidates'
-  | 'no-common-date'
-  | 'no-common-time';
+  'tie' | 'no-votes' | 'no-candidates' | 'no-common-date' | 'no-common-time';
 
 export interface StageRetry {
   reason: StageRetryReason;

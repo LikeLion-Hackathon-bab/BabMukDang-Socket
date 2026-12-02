@@ -30,8 +30,7 @@ type InitialState = {
 };
 
 function snapshotOverride():
-  | ((b: TestingModuleBuilder) => TestingModuleBuilder)
-  | undefined {
+  ((b: TestingModuleBuilder) => TestingModuleBuilder) | undefined {
   if (process.env.REDIS_TEST_URL) {
     process.env.REDIS_URL = process.env.REDIS_TEST_URL;
     return undefined;
