@@ -1,7 +1,10 @@
 import { HttpService } from '@nestjs/axios';
 import axios from 'axios';
 import type { Server, Socket } from 'socket.io';
-import { RoomStoreService } from 'src/domain/room/services/room.service';
+import {
+  READY_COUNTDOWN_MS,
+  RoomStoreService,
+} from 'src/domain/room/services/room.service';
 import { ServerService } from 'src/domain/room/services/server.service';
 import { RoomHandlers } from 'src/domain/room/gateway/room.gateway';
 import { MenuService } from 'src/domain/menu/services/menu.service';
@@ -98,7 +101,7 @@ describe('V1-4 메뉴가 정해지지 않으면 식당 단계로 가지 않는�
     const { sent } = handlers(store);
     store.updateParticipantReadyState(ROOM, '1', true);
     store.updateParticipantReadyState(ROOM, '2', true);
-    await sleep(3300);
+    await sleep(READY_COUNTDOWN_MS + 300);
     expect(store.getStage(ROOM)).toBe('menu');
     expect(store.getFinalState(ROOM)!.menu).toBeUndefined();
     expect(sent.filter((s) => s.ev === 'final-state-response')).toHaveLength(0);
@@ -127,10 +130,11 @@ describe('V1-4 메뉴가 정해지지 않으면 식당 단계로 가지 않는�
     store.getStageState(ROOM);
     store.updateParticipantReadyState(ROOM, '1', true);
     store.updateParticipantReadyState(ROOM, '2', true);
-    await sleep(3300);
+    await sleep(READY_COUNTDOWN_MS + 300);
     expect(store.getStage(ROOM)).toBe('menu');
     expect(searches).toBe(0);
-    await sleep(1200);
+    // 추천(4초)이 끝난 뒤까지 기다린다
+    await sleep(4500 - (READY_COUNTDOWN_MS + 300));
     // 메뉴 단계에 머물렀으므로 늦게 온 메뉴판이 들어오고 방에 보내진다
     expect(store.getRoom(ROOM)!.menu?.availableMenus.length).toBeGreaterThan(0);
     const boards = sent.filter(
@@ -205,7 +209,7 @@ describe('V1-1 동점 첫 후보가 확정값으로 남지 않는다', () => {
     for (const f of finals) expect(f.payload.finalState.menu).toBeUndefined();
 
     store.updateParticipantReadyState(ROOM, '2', false);
-    await sleep(3300);
+    await sleep(READY_COUNTDOWN_MS + 300);
     expect(store.getStage(ROOM)).toBe('menu');
     expect(store.getFinalState(ROOM)!.menu).toBeUndefined();
   });
@@ -320,7 +324,7 @@ describe('재리뷰 N1·N2', () => {
     const { sent } = handlers(store);
     store.updateParticipantReadyState(ROOM, '1', true);
     store.updateParticipantReadyState(ROOM, '2', true);
-    await sleep(3300);
+    await sleep(READY_COUNTDOWN_MS + 300);
     expect(store.getStage(ROOM)).toBe('location');
     expect(
       sent.filter((s) => s.ev === 'stage-changed').map((s) => s.payload),
@@ -339,7 +343,7 @@ describe('재리뷰 N1·N2', () => {
     });
     store.updateParticipantReadyState(ROOM, '1', true);
     store.updateParticipantReadyState(ROOM, '2', true);
-    await sleep(3300);
+    await sleep(READY_COUNTDOWN_MS + 300);
     expect(store.getStage(ROOM)).toBe('location-vote');
   });
 
@@ -373,7 +377,7 @@ describe('재리뷰 N1·N2', () => {
     expect(store.getFinalState(ROOM)!.location?.placeName).toBe('A');
     store.leaveRoom(ROOM, '3', false);
     expect(store.getFinalState(ROOM)!.location).toBeUndefined();
-    await sleep(3300);
+    await sleep(READY_COUNTDOWN_MS + 300);
     expect(store.getStage(ROOM)).toBe('location-vote');
     expect(store.getFinalState(ROOM)!.location).toBeUndefined();
   });
