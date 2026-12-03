@@ -325,4 +325,24 @@ describe('RestaurantService 검색', () => {
     expect(q.get('radius')).toBeNull();
     expect(q.get('sort')).toBe('accuracy');
   });
+
+  it('만남 장소를 카카오에서 다시 찾지 못하면 전국 검색 대신 검색 실패로 알린다', async () => {
+    const { store, roomId, sent, em } = setup();
+    docs['없어진 곳'] = [];
+    store.getFinalState(roomId)!.location = {
+      id: 'c',
+      label: '없어진 곳',
+      ref: { placeId: '404', query: '없어진 곳' },
+    };
+    em.emit('request-initial-state', { roomId, stage: 'restaurant' });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(
+      (sent[0].payload as { initialState: { searchFailed?: boolean } })
+        .initialState.searchFailed,
+    ).toBe(true);
+    // 메뉴로 전국을 찾지 않았다
+    expect(new URL(lastUrl, 'http://x').searchParams.get('query')).toBe(
+      '없어진 곳',
+    );
+  });
 });

@@ -370,6 +370,9 @@ export class RestaurantService extends BaseService<RestaurantStore> {
     const base = location?.ref
       ? await this.kakao.resolve(location.ref)
       : undefined;
+    // 만남 장소를 카카오에서 다시 찾지 못하면 기준점 없이 전국에서 찾게 된다. 검색 실패로 알리고 다시 시도하게 한다
+    if (location?.ref && !base)
+      throw new Error('Meeting place could not be found again');
     // 약속 장소로 식당을 골랐으면 그 식당을 맨 앞에 둔다. 주변 검색이 실패해도 그 식당은 고를 수 있다
     const pinned =
       location?.placeType && location.ref.placeId && base?.doc
