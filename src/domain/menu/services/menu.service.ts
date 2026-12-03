@@ -1,3 +1,4 @@
+import type { PlaceRef } from 'src/domain/common/place-ref';
 import { Injectable, Logger } from '@nestjs/common';
 import { BaseService } from '../../common/base.service';
 import { MenuRecommendation, MenuStore } from '../types/menu.type';
@@ -91,14 +92,21 @@ export class MenuService extends BaseService<MenuStore> {
       },
     });
   }
-  /** 약속 장소가 종류를 아는 식당이면 {placeName, label}. 아니면 undefined */
+  /**
+   * 약속 장소가 종류를 아는 식당이면 {ref, placeLabel, label}. 아니면 undefined.
+   * 식당 이름은 화면이 ref 로 찾는다(#176). placeLabel 은 못 찾았을 때 보일 글자
+   */
   private placeOf(
     roomId: string,
-  ): { placeName: string; label: string } | undefined {
+  ): { ref: PlaceRef; placeLabel: string; label: string } | undefined {
     const location = this.roomStore.getFinalState(roomId)?.location;
     if (!location?.placeType || placeMenus(location.placeType.key).length === 0)
       return undefined;
-    return { placeName: location.placeName, label: location.placeType.label };
+    return {
+      ref: location.ref,
+      placeLabel: location.label,
+      label: location.placeType.label,
+    };
   }
 
   /**

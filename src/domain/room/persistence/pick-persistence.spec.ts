@@ -72,14 +72,14 @@ describe('선택 상태 저장(#75)', () => {
     const { snap, store } = setup('restaurant');
     const svc = new RestaurantService(store);
     store.getRoom(ROOM)!.restaurant = {
-      initialRestaurants: [{ id: 'r1', name: '초밥집', lat: 1, lng: 2 }],
+      candidateIds: ['r1'],
       restaurantUserList: new Map(),
     };
     await settle(snap);
     svc.pickRestaurant(ROOM, 'u1', 'r1');
     const back = await saved(snap);
     expect(back.restaurant!.restaurantUserList.get('u1')).toBe('r1');
-    expect(back.restaurant!.initialRestaurants).toHaveLength(1);
+    expect(back.restaurant!.candidateIds).toEqual(['r1']);
   });
 
   it('새 인스턴스가 저장된 메뉴 선택을 되살린다', async () => {

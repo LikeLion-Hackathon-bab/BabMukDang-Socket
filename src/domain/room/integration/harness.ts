@@ -142,7 +142,13 @@ export class FakeSpring {
   }> = [];
   invitationStored = new Map<
     string,
-    { meetingAt: string; location: string; restaurant: string }
+    {
+      meetingAt: string;
+      location: string;
+      restaurant: string;
+      locationRef?: unknown;
+      restaurantRef?: unknown;
+    }
   >();
   /** 그룹 초대(TimeToEat#399)는 id 를 'g' + 그룹 id 로 담는다 */
   acceptedInvitations = new Set<string>(['3', 'g5']);
@@ -212,7 +218,15 @@ export class FakeSpring {
           (groupId !== undefined && 'g' + String(groupId) !== id)
         )
           return json(400, { code: 'HTTP_400' });
-        const next = { meetingAt, location, restaurant };
+        const next = {
+          meetingAt,
+          location,
+          restaurant,
+          ...(parsed.locationRef ? { locationRef: parsed.locationRef } : {}),
+          ...(parsed.restaurantRef
+            ? { restaurantRef: parsed.restaurantRef }
+            : {}),
+        };
         if (!this.invitationStored.has(id)) this.invitationStored.set(id, next);
         const saved = this.invitationStored.get(id)!;
         const same =

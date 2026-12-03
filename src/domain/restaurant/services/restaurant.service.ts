@@ -1,29 +1,39 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { BaseService } from 'src/domain/common/base.service';
-import { Restaurant, RestaurantStore } from '../types/restaurant.type';
 import {
-  distanceMeters,
-  SAME_PLACE_METERS,
-} from 'src/domain/location/services/location.service';
+  FinalRestaurant,
+  Restaurant,
+  RestaurantStore,
+} from '../types/restaurant.type';
 import { RoomStoreService } from 'src/domain/room/services/room.service';
 import type { RoomStore } from 'src/domain/room/types/room.type';
 import { AnnouncementStage } from 'src/domain/common/types/stage';
 import { InvitationStage } from 'src/domain/common/types/stage';
+import { KakaoLocal, KakaoPlaceDoc } from 'src/domain/common/kakao-local';
+import { kakaoPlaceUrl } from 'src/domain/common/place-ref';
 
 /** 만남 장소에서 식당을 찾는 반경(m). 걸어서 25분 안쪽 */
 export const RESTAURANT_SEARCH_RADIUS_M = 2000;
+/** 식당 검색 분류: 음식점 */
+const RESTAURANT_GROUP = 'FD6';
 
-type RestaurantSearchResult = {
-  documents: Array<{ id: string; place_name: string; x: string; y: string }>;
-};
+/** 화면에 보낼 후보 목록. 이번 응답에만 쓰고 저장하지 않는다 */
+export interface RestaurantView {
+  store: RestaurantStore;
+  restaurants: Restaurant[];
+  /** 다시 검색이 실패해 목록을 채우지 못했다 */
+  failed?: boolean;
+}
 
-/** 검색 결과가 맨 앞에 둔 약속 장소 식당과 같은 곳인가(같은 카카오 id, 또는 같은 이름에 30m 안) */
-function isPinnedPlace(r: Restaurant, pinned: Restaurant): boolean {
-  if (String(r.id) === String(pinned.id)) return true;
-  const name = (v: unknown) =>
-    typeof v === 'string' ? v.trim().replace(/\s+/g, ' ') : '';
-  if (name(r.name) === '' || name(r.name) !== name(pinned.name)) return false;
-  return distanceMeters(r, pinned) <= SAME_PLACE_METERS;
+function toRestaurant(doc: KakaoPlaceDoc, pinned = false): Restaurant {
+  return {
+    ...doc,
+    id: String(doc.id),
+    name: doc.place_name,
+    lat: Number(doc.y),
+    lng: Number(doc.x),
+    ...(pinned ? { pinned: true } : {}),
+  };
 }
 
 @Injectable()
@@ -42,6 +52,8 @@ export class RestaurantService extends BaseService<RestaurantStore> {
   }
   /** Kakao 검색 시간 제한. 응답이 없으면 실패로 끝내 D2 안내가 나가게 한다(M4) */
   searchTimeoutMs = 5000;
+  /** 카카오 로컬 호출. 결과를 기억하지 않는다(#176) */
+  readonly kakao = new KakaoLocal();
   constructor(readonly roomStore: RoomStoreService) {
     super(roomStore);
     const eventEmitter = this.roomStore.getEventEmitter();
@@ -94,23 +106,17 @@ export class RestaurantService extends BaseService<RestaurantStore> {
           });
           return;
         }
-        void this.getStepState(roomId)
-          .then(async (initialState) => {
-            // 약속 장소만 남기고 검색이 실패했던 방이면 다시 찾는다. 찾으면 방 전체에 새 목록을 보낸다
-            if (await this.retryPendingSearch(roomId))
-              this.searchFailed.add(roomId);
+        void this.loadView(roomId)
+          .then((view) => {
+            if (!view) return;
             // 검색 실패를 방 전체에 알린 뒤 첫 성공은 방 전체로 보낸다.
             // 다시 들어온 사람에게만 가면 나머지는 빈 화면에 남는다(재리뷰 V1-2)
-            const toAll = this.searchFailed.delete(roomId);
+            const toAll = !view.failed && this.searchFailed.delete(roomId);
             eventEmitter.emit('initial-state-response', {
               roomId,
               target: toAll ? undefined : target,
               stage,
-              initialState: {
-                ...initialState,
-                restaurantUserList:
-                  this.getRestaurantUserListSerialized(roomId),
-              },
+              initialState: this.serialize(roomId, view),
             });
           })
           .catch((error: unknown) => {
@@ -132,6 +138,78 @@ export class RestaurantService extends BaseService<RestaurantStore> {
     }
     return room.restaurant;
   }
+  /**
+   * 화면에 줄 후보. 처음이면 서버가 한 번 검색해 후보 id 를 정하고 그 결과를 같이 준다.
+   * 그 뒤에는 id 와 검색 조건(searchRef)만 준다. 이름·지도는 화면이 같은 조건으로 다시 찾는다(#176).
+   * 약속 장소 식당만 남기고 주변 검색이 실패했던 방이면 이때 다시 검색해 후보를 채운다.
+   */
+  async loadView(roomId: string): Promise<RestaurantView | undefined> {
+    const room = this.roomStore.getRoom(roomId);
+    if (!room) return undefined;
+    if (!room.restaurant) {
+      const first = await this.initializeView(roomId);
+      if (room.restaurant === first.store) return first;
+    }
+    const store = room.restaurant;
+    if (!store) return undefined;
+    if (store.searchPending && !this.coolingDown(roomId)) {
+      try {
+        const list = await this.searchList(roomId);
+        if (list.searched && room.restaurant === store && store.searchPending) {
+          store.candidateIds = list.restaurants.map((r) => r.id);
+          delete store.searchPending;
+          this.lastFailAt.delete(roomId);
+          // 실패를 방 전체에 알렸으니 첫 성공도 방 전체로 보낸다
+          this.searchFailed.add(roomId);
+          this.roomStore.bump(room);
+          return { store, restaurants: list.restaurants };
+        }
+      } catch (error) {
+        this.logger.warn(`Restaurant search retry failed: ${String(error)}`);
+        this.lastFailAt.set(roomId, Date.now());
+      }
+    }
+    return { store, restaurants: [] };
+  }
+
+  /**
+   * 화면이 후보를 다시 찾을 조건: 메뉴 이름으로 약속 장소 근처(2km, 가까운 순) 음식점 검색.
+   * 저장된 값(메뉴 이름·장소 참조)으로 만든다
+   */
+  searchRefOf(roomId: string) {
+    const final = this.roomStore.getRoom(roomId)?.final;
+    const query = final?.menu?.label?.trim();
+    if (!query) return undefined;
+    return {
+      query,
+      group: RESTAURANT_GROUP,
+      radius: RESTAURANT_SEARCH_RADIUS_M,
+      ...(final?.location?.ref ? { near: final.location.ref } : {}),
+    };
+  }
+
+  /**
+   * 보낼 모양. initialRestaurants 는 방금 검색한 경우에만 채운다. 비어 있고 candidateIds 가 있으면
+   * 화면이 searchRef 로 다시 찾는다. 약속 장소 식당만 남은 방이면 searchPending
+   */
+  serialize(roomId: string, view: RestaurantView) {
+    const searchRef = this.searchRefOf(roomId);
+    const pinnedRef = view.store.pinnedId
+      ? this.roomStore.getRoom(roomId)?.final.location?.ref
+      : undefined;
+    return {
+      initialRestaurants: view.restaurants,
+      candidateIds: view.store.candidateIds,
+      ...(view.store.pinnedId ? { pinnedId: view.store.pinnedId } : {}),
+      ...(pinnedRef ? { pinnedRef } : {}),
+      ...(searchRef ? { searchRef } : {}),
+      restaurantUserList: this.getRestaurantUserListSerialized(roomId),
+      names: view.store.names ?? {},
+      ...(view.store.searchPending ? { searchPending: true } : {}),
+      ...(view.failed ? { searchFailed: true } : {}),
+    };
+  }
+
   getStepStateSync(roomId: string): RestaurantStore | undefined {
     const room = this.roomStore.getRoom(roomId);
     if (!room) {
@@ -157,37 +235,43 @@ export class RestaurantService extends BaseService<RestaurantStore> {
     this.roomStore.bump(room);
     return room.restaurant;
   }
+  private readonly inflightView = new Map<string, Promise<RestaurantView>>();
   async initializeStep(roomId: string): Promise<RestaurantStore> {
+    return (await this.initializeView(roomId)).store;
+  }
+  async initializeView(roomId: string): Promise<RestaurantView> {
     const room = this.roomStore.getRoom(roomId);
     if (!room) {
       this.throwError('Room not found', roomId);
     }
     // 같은 방의 Kakao 검색이 진행 중이면 그 결과를 같이 쓴다. 단계 진입 직후 재접속하면
     // 검색이 두 번 돌아 늦게 끝난 쪽이 후보·선택을 덮거나 실패를 방송했다(M3, followups FU-1)
-    let pending = this.inflight.get(roomId);
+    let pending = this.inflightView.get(roomId);
     if (!pending && this.coolingDown(roomId))
       throw new Error('Restaurant search is cooling down after a failure');
     if (!pending) {
       pending = this.createInitialState(roomId)
-        .then((state) => {
+        .then((view) => {
           if (
             this.roomStore.getRoom(roomId) === room &&
             room.stage === 'restaurant' &&
             !room.restaurant
           ) {
-            room.restaurant = state;
+            room.restaurant = view.store;
             this.lastFailAt.delete(roomId);
-            // 재시작 뒤 검색을 다시 하지 않도록 목록도 저장한다(#75)
+            // 재시작 뒤에도 같은 후보를 보이도록 id 를 저장한다(#75)
             this.roomStore.bump(room);
           }
-          return room.restaurant ?? state;
+          return room.restaurant === view.store || !room.restaurant
+            ? view
+            : { ...view, store: room.restaurant };
         })
         .catch((error: unknown) => {
           this.notifySearchFailed(roomId, room);
           throw error;
         })
-        .finally(() => this.inflight.delete(roomId));
-      this.inflight.set(roomId, pending);
+        .finally(() => this.inflightView.delete(roomId));
+      this.inflightView.set(roomId, pending);
     }
     return pending;
   }
@@ -222,7 +306,7 @@ export class RestaurantService extends BaseService<RestaurantStore> {
   async resetStep(roomId: string): Promise<void> {
     const room = this.roomStore.getRoom(roomId);
     if (room && room.restaurant) {
-      room.restaurant = await this.createInitialState(roomId);
+      room.restaurant = (await this.createInitialState(roomId)).store;
       this.roomStore.bump(room);
       this.logger.log(`Reset restaurant state for room ${roomId}`);
     }
@@ -243,26 +327,11 @@ export class RestaurantService extends BaseService<RestaurantStore> {
     return true;
   }
 
-  private async createInitialState(roomId: string): Promise<RestaurantStore> {
-    let menuLabel = this.roomStore.getRoom(roomId)?.final?.menu?.label;
-    if (!menuLabel) {
-      this.logger.error('Menu label not found', roomId);
-      menuLabel = '';
-    }
-    const latitude = this.roomStore.getRoom(roomId)?.final?.location?.lat;
-    const longitude = this.roomStore.getRoom(roomId)?.final?.location?.lng;
-    // 약속 장소로 식당을 골랐으면 그 식당을 맨 앞에 둔다. 검색이 실패해도 그 식당은 고를 수 있다
-    const pinned = this.pinnedRestaurant(roomId);
-    let found: Restaurant[];
-    try {
-      found = await this.searchNear(menuLabel, latitude, longitude);
-    } catch (error) {
-      if (!pinned) throw error;
+  private async createInitialState(roomId: string): Promise<RestaurantView> {
+    const list = await this.searchList(roomId);
+    if (!list.searched) {
       // 약속 장소 식당은 고를 수 있게 남기고, 검색은 잠시 뒤 다시 한다(searchPending).
       // 실패 안내와 잠깐 쉬기는 검색이 아예 실패했을 때와 같다
-      this.logger.warn(
-        `Restaurant search failed, keeping meeting place only: ${String(error)}`,
-      );
       this.lastFailAt.set(roomId, Date.now());
       this.roomStore.getEventEmitter().emit('room-notice', {
         roomId,
@@ -271,138 +340,64 @@ export class RestaurantService extends BaseService<RestaurantStore> {
         message:
           '주변 식당을 불러오지 못했어요. 약속 장소 식당은 고를 수 있고, 잠시 뒤 다시 들어오면 다시 찾아요.',
       });
-      return {
-        initialRestaurants: [pinned],
-        restaurantUserList: new Map(),
-        searchPending: true,
-      };
     }
-    const initialRestaurants = pinned
-      ? [pinned, ...found.filter((r) => !isPinnedPlace(r, pinned))]
-      : found;
-    return {
-      initialRestaurants,
+    const pinned = list.restaurants.find((r) => r.pinned);
+    const store: RestaurantStore = {
+      candidateIds: list.restaurants.map((r) => r.id),
       restaurantUserList: new Map(),
+      ...(pinned ? { pinnedId: pinned.id } : {}),
+      ...(list.searched ? {} : { searchPending: true }),
     };
-  }
-
-  private async searchNear(
-    menuLabel: string,
-    latitude?: number,
-    longitude?: number,
-  ): Promise<Restaurant[]> {
-    const res = await this.searchRestaurant(menuLabel, latitude, longitude);
-    return res.documents.map((place) => ({
-      ...place,
-      name: place.place_name,
-      lat: Number(place.y),
-      lng: Number(place.x),
-    }));
+    return { store, restaurants: list.restaurants };
   }
 
   /**
-   * 약속 장소 식당만 두고 검색이 실패했던 방이면 다시 검색해 뒤에 붙인다. 고른 표는 그대로 둔다.
-   * 다시 실패하면 잠깐 쉬었다가 다음 요청 때 또 한다. 붙였으면 true
+   * 약속 장소를 다시 찾고, 그 근처에서 메뉴로 식당을 검색한다.
+   * 약속 장소가 식당이면 그 식당을 맨 앞에 둔다(pinned). 주변 검색만 실패하면 그 식당만 돌려준다(searched=false).
+   * 약속 장소를 찾는 호출부터 실패했거나, 맨 앞 식당 없이 검색이 실패하면 throw.
    */
-  private retryPending: Map<string, Promise<boolean>> = new Map();
-  async retryPendingSearch(roomId: string): Promise<boolean> {
-    const room = this.roomStore.getRoom(roomId);
-    const state = room?.restaurant;
-    if (!room || !state?.searchPending || this.coolingDown(roomId))
-      return false;
-    let running = this.retryPending.get(roomId);
-    if (!running) {
-      running = this.searchNear(
-        room.final?.menu?.label ?? '',
-        room.final?.location?.lat,
-        room.final?.location?.lng,
-      )
-        .then((found) => {
-          if (this.roomStore.getRoom(roomId) !== room) return false;
-          if (room.restaurant !== state || !state.searchPending) return false;
-          const pinned = state.initialRestaurants.filter((r) => r.pinned);
-          state.initialRestaurants = [
-            ...pinned,
-            ...found.filter((r) => !pinned.some((p) => isPinnedPlace(r, p))),
-          ];
-          delete state.searchPending;
-          this.lastFailAt.delete(roomId);
-          this.roomStore.bump(room);
-          return true;
-        })
-        .catch((error: unknown) => {
-          this.logger.warn(`Restaurant search retry failed: ${String(error)}`);
-          this.lastFailAt.set(roomId, Date.now());
-          return false;
-        })
-        .finally(() => this.retryPending.delete(roomId));
-      this.retryPending.set(roomId, running);
+  private async searchList(
+    roomId: string,
+  ): Promise<{ restaurants: Restaurant[]; searched: boolean }> {
+    this.kakao.timeoutMs = this.searchTimeoutMs;
+    const final = this.roomStore.getRoom(roomId)?.final;
+    let menuLabel = final?.menu?.label;
+    if (!menuLabel) {
+      this.logger.error('Menu label not found', roomId);
+      menuLabel = '';
     }
-    return running;
-  }
-
-  /** 약속 장소가 식당(placeType 있음)이면 식당 후보 모양으로 바꾼다. 아니면 undefined */
-  private pinnedRestaurant(roomId: string): Restaurant | undefined {
-    const loc = this.roomStore.getFinalState(roomId)?.location;
-    if (!loc?.placeType) return undefined;
-    if (!Number.isFinite(loc.lat) || !Number.isFinite(loc.lng))
-      return undefined;
+    const location = final?.location;
+    const base = location?.ref
+      ? await this.kakao.resolve(location.ref)
+      : undefined;
+    // 약속 장소로 식당을 골랐으면 그 식당을 맨 앞에 둔다. 주변 검색이 실패해도 그 식당은 고를 수 있다
+    const pinned =
+      location?.placeType && location.ref.placeId && base?.doc
+        ? toRestaurant(base.doc, true)
+        : undefined;
+    let found: Restaurant[];
+    try {
+      const res = await this.kakao.keyword(menuLabel, {
+        // 만남 장소를 알면 걸어서 갈 거리(2km) 안에서 가까운 순으로 찾는다.
+        // 예전에는 반경 10km·정확도순이라 다른 구 식당이 섞이고 지도가 서울 전체로 넓어졌다.
+        center: base ? { lat: base.lat, lng: base.lng } : undefined,
+        radius: RESTAURANT_SEARCH_RADIUS_M,
+        categoryGroupCode: RESTAURANT_GROUP,
+      });
+      found = res.documents.map((d) => toRestaurant(d));
+    } catch (error) {
+      if (!pinned) throw error;
+      this.logger.warn(
+        `Restaurant search failed, keeping meeting place only: ${String(error)}`,
+      );
+      return { restaurants: [pinned], searched: false };
+    }
     return {
-      id: loc.placeId ?? `place-${loc.id}`,
-      name: loc.placeName,
-      place_name: loc.placeName,
-      category_name: loc.placeType.label,
-      road_address_name: loc.address,
-      address_name: loc.address,
-      ...(loc.placeUrl ? { place_url: loc.placeUrl } : {}),
-      lat: loc.lat,
-      lng: loc.lng,
-      x: String(loc.lng),
-      y: String(loc.lat),
-      pinned: true,
-    } as Restaurant;
-  }
-
-  private async searchRestaurant(
-    menuLabel: string,
-    latitude?: number,
-    longitude?: number,
-    address?: string,
-  ): Promise<RestaurantSearchResult> {
-    const url = new URL(
-      '/v2/local/search/keyword',
-      process.env.KAKAO_LOCAL_BASE_URL ?? 'https://dapi.kakao.com',
-    ).toString();
-    const headers = {
-      Authorization: `KakaoAK ${process.env.KAKAO_REST_KEY}`,
+      restaurants: pinned
+        ? [pinned, ...found.filter((r) => r.id !== pinned.id)]
+        : found,
+      searched: true,
     };
-
-    const query: Record<string, string> = {
-      query: menuLabel || '',
-      category_group_code: 'FD6',
-      size: '15',
-    };
-    // 만남 장소를 알면 걸어서 갈 거리(2km) 안에서 가까운 순으로 찾는다.
-    // 예전에는 반경 10km·정확도순이라 다른 구 식당이 섞이고 지도가 서울 전체로 넓어졌다.
-    // 가까운 순이라 식당이 많은 곳은 결과가 자연히 1km 안으로 모인다.
-    if (latitude && longitude) {
-      query.x = String(longitude);
-      query.y = String(latitude);
-      query.radius = String(RESTAURANT_SEARCH_RADIUS_M);
-      query.sort = 'distance';
-    } else {
-      query.sort = 'accuracy';
-    }
-    if (address) {
-      query.address = address;
-    }
-    const response = await fetch(`${url}?${new URLSearchParams(query)}`, {
-      headers,
-      signal: AbortSignal.timeout(this.searchTimeoutMs),
-    });
-    if (!response.ok)
-      throw new Error(`Restaurant search failed (${response.status})`);
-    return response.json() as Promise<RestaurantSearchResult>;
   }
 
   /**
@@ -488,22 +483,30 @@ export class RestaurantService extends BaseService<RestaurantStore> {
   //   return true;
   // }
 
-  /**
-   * 레스토랑 목록을 가져옵니다
-   */
-  getRestaurants(roomId: string): Restaurant[] {
-    const state = this.getStepStateSync(roomId);
-    return state ? state.initialRestaurants : [];
-  }
+  /** 이름 칸 최대 길이 */
+  static readonly NAME_MAX = 40;
 
   /**
-   * 특정 레스토랑을 가져옵니다
+   * 친구들에게 보일 식당 이름을 적는다. 후보에 없는 id 나 너무 긴 이름은 false.
+   * 빈 이름은 지운다
    */
-  getRestaurant(roomId: string, restaurantId: string): Restaurant | undefined {
+  nameRestaurant(roomId: string, restaurantId: string, raw: unknown): boolean {
     const state = this.getStepStateSync(roomId);
-    return state?.initialRestaurants.find(
-      (restaurant) => restaurant.id === restaurantId,
-    );
+    if (!state || !state.candidateIds.includes(restaurantId)) return false;
+    if (typeof raw !== 'string') return false;
+    const name = raw.trim().replace(/\s+/g, ' ');
+    if (name.length > RestaurantService.NAME_MAX) return false;
+    const names = { ...(state.names ?? {}) };
+    if (name) names[restaurantId] = name;
+    else delete names[restaurantId];
+    state.names = names;
+    this.bumpVersion(roomId);
+    return true;
+  }
+
+  /** 후보 카카오 id 목록 */
+  getCandidateIds(roomId: string): string[] {
+    return this.getStepStateSync(roomId)?.candidateIds ?? [];
   }
 
   /**
@@ -542,7 +545,12 @@ export class RestaurantService extends BaseService<RestaurantStore> {
     return serializedRestaurantUserList;
   }
 
-  calculateFinalRestaurant(roomId: string): Restaurant | undefined {
+  /**
+   * 표를 가장 많이 받은 후보를 확정 식당으로 만든다(#176). 이름·좌표 대신 다시 찾을 조건을 둔다:
+   * 메뉴 이름으로 약속 장소 근처를 음식점 분류로 검색해 같은 id 를 찾는다.
+   * 약속 장소 식당이면 그 장소 참조를 그대로 쓴다.
+   */
+  calculateFinalRestaurant(roomId: string): FinalRestaurant | undefined {
     const state = this.getStepStateSync(roomId);
     if (!state) return undefined;
     const room = this.roomStore.getRoom(roomId);
@@ -552,14 +560,18 @@ export class RestaurantService extends BaseService<RestaurantStore> {
     state.restaurantUserList.forEach((restaurantId) => {
       votes.set(restaurantId, (votes.get(restaurantId) || 0) + 1);
     });
-    const maxVotesRestaurantId = Array.from(votes.entries()).reduce(
+    const winner = Array.from(votes.entries()).reduce(
       (max, [restaurantId, votes]) =>
         votes > max[1] ? [restaurantId, votes] : max,
       ['', 0],
     )[0];
-
-    const finalRestaurant = this.getRestaurant(roomId, maxVotesRestaurantId);
-    return finalRestaurant;
+    if (!winner || !state.candidateIds.includes(winner)) return undefined;
+    return finalRestaurantOf(
+      room,
+      winner,
+      state.pinnedId === winner,
+      state.names?.[winner],
+    );
   }
 
   /**
@@ -581,4 +593,34 @@ export class RestaurantService extends BaseService<RestaurantStore> {
 
     return true;
   }
+}
+
+/** 확정 식당 값. 화면·Spring 이 쓰는 대체 글자와 다시 찾을 조건 */
+export function finalRestaurantOf(
+  room: Pick<RoomStore, 'final'>,
+  id: string,
+  pinned: boolean,
+  /** 사람들이 직접 적은 이름. 있으면 이것을 대체 글자로 쓴다 */
+  name?: string,
+): FinalRestaurant {
+  const location = room.final.location;
+  if (pinned && location)
+    return {
+      id,
+      label: name || location.label,
+      ref: location.ref,
+      pinned: true,
+    };
+  const menu = room.final.menu?.label?.trim() ?? '';
+  return {
+    id,
+    label: name || (menu ? `${menu} 식당` : '식당'),
+    ref: {
+      placeId: id,
+      placeUrl: kakaoPlaceUrl(id),
+      query: menu || '식당',
+      group: RESTAURANT_GROUP,
+      ...(location?.ref ? { near: location.ref } : {}),
+    },
+  };
 }

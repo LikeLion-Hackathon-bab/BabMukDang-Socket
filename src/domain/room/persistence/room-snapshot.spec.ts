@@ -34,7 +34,7 @@ describe('방 상태 스냅샷', () => {
     room.stage = 'location-vote';
     room.location = {
       candidates: new Map([
-        ['c1', { id: 'c1', placeName: 'p', lat: 1, lng: 2, address: 'x' }],
+        ['c1', { id: 'c1', label: 'p', ref: { placeId: '1', query: 'p' } }],
       ]),
       votes: new Map([['c1', new Set(['a'])]]),
       maxCandidates: 20,

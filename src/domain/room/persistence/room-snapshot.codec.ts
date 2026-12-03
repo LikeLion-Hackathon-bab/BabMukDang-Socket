@@ -6,7 +6,10 @@ import type { RoomStore } from '../types/room.type';
  * Map·Set 을 표식 객체로 바꿔 저장하고, 읽을 때 되돌린다.
  * timeout(타이머 핸들)은 프로세스에 묶인 값이라 저장하지 않는다.
  */
-export const ROOM_SNAPSHOT_VERSION = 1;
+/**
+ * 2: 장소·식당을 카카오 이름·좌표 대신 장소 참조로 둔다(#176). 1 은 읽지 않는다.
+ */
+export const ROOM_SNAPSHOT_VERSION = 2;
 
 type Tagged = { __map: [unknown, unknown][] } | { __set: unknown[] };
 

@@ -23,7 +23,7 @@ import { WS_RATE_LIMIT, WsRateLimiter } from 'src/domain/common/ws-rate-limit';
 jest.setTimeout(60_000);
 
 type ChatMsg = { messageId: string; text: string; user: { userId: string } };
-type Cand = { id: string; userId?: string; placeName: string };
+type Cand = { id: string; userId?: string; label: string };
 type InitialState = {
   stage?: string;
   initialState?: { candidates: Cand[]; votes: unknown[] };
@@ -76,12 +76,9 @@ describe('방 상태: 재시작·재연결·동시성', () => {
     }
     await allReadyAndAdvance(clients, 'location');
     // (동시 추가 충돌은 (b)에서 따로 본다. 여기서는 간격을 둔다)
-    for (const [i, c] of clients.entries()) {
+    for (const c of clients) {
       c.socket.emit('add-location-candidate', {
-        placeName: `place-${c.userId}`,
-        lat: 37.5 + i / 100,
-        lng: 126.9,
-        address: `addr-${c.userId}`,
+        ref: { placeId: c.userId, query: `place-${c.userId}` },
       });
       await sleep(30);
     }
@@ -96,7 +93,7 @@ describe('방 상태: 재시작·재연결·동시성', () => {
         (p) => p.stage === 'location-vote',
       )
     ).initialState!.candidates;
-    const target = cands.find((c) => c.placeName === 'place-12')!;
+    const target = cands.find((c) => c.label === 'place-12')!;
     clients[0].socket.emit('vote-location', { candidateId: target.id });
     clients[1].socket.emit('vote-location', { candidateId: target.id });
     await clients[2].waitFor<{ voteState: Record<string, string[]> }>(
@@ -186,10 +183,7 @@ describe('방 상태: 재시작·재연결·동시성', () => {
     a.socket.emit('chat-message', { text: 'while-away-1' });
     b.socket.emit('chat-message', { text: 'while-away-2' });
     a.socket.emit('add-location-candidate', {
-      placeName: 'p-a',
-      lat: 37.5,
-      lng: 127,
-      address: 'x',
+      ref: { placeId: '501', query: 'p-a' },
     });
     await sleep(50);
     expect(c.socket.connected).toBe(false);
@@ -210,9 +204,7 @@ describe('방 상태: 재시작·재연결·동시성', () => {
       5000,
       since,
     );
-    expect(init.initialState!.candidates.map((x) => x.placeName)).toEqual([
-      'p-a',
-    ]);
+    expect(init.initialState!.candidates.map((x) => x.label)).toEqual(['p-a']);
     const st = await c.waitFor<{ stage: string }>(
       'stage-changed',
       () => true,
@@ -281,18 +273,15 @@ describe('방 상태: 재시작·재연결·동시성', () => {
     await Promise.all(clients.map((c) => connected(c)));
     await allReadyAndAdvance(clients.slice(0, 3), 'location');
     // 같은 순간에 세 명이 후보 추가
-    clients.slice(0, 3).forEach((c, i) =>
+    clients.slice(0, 3).forEach((c) =>
       c.socket.emit('add-location-candidate', {
-        placeName: `cand-${c.userId}`,
-        lat: 37 + i / 10,
-        lng: 127,
-        address: `a${i}`,
+        ref: { placeId: c.userId, query: `cand-${c.userId}` },
       }),
     );
     await sleep(500);
     const lists = clients[0].of('location-candidate-added') as Cand[][];
     const last = lists[lists.length - 1];
-    expect(last.map((x) => x.placeName).sort()).toEqual([
+    expect(last.map((x) => x.label).sort()).toEqual([
       'cand-11',
       'cand-12',
       'cand-13',
@@ -300,7 +289,7 @@ describe('방 상태: 재시작·재연결·동시성', () => {
     expect(new Set(last.map((x) => x.id)).size).toBe(3);
 
     await allReadyAndAdvance(clients.slice(0, 3), 'location-vote');
-    const byName = Object.fromEntries(last.map((x) => [x.placeName, x.id]));
+    const byName = Object.fromEntries(last.map((x) => [x.label, x.id]));
     const [u1, u2, u3] = clients;
     // u1 은 같은 후보를 5번 연타, u2 는 마음을 바꿔 최종 cand-12, u3 는 cand-11
     for (let i = 0; i < 5; i++)

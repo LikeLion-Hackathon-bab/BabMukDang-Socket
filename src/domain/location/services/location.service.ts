@@ -9,19 +9,18 @@ import {
 } from 'src/domain/common/types/stage';
 import { RoomStoreService } from 'src/domain/room/services/room.service';
 import { placeTypeOf } from 'src/domain/menu/data/place-menu';
-
-/** 카카오 장소 페이지 주소. 다른 주소는 받지 않는다(화면이 링크로 연다) */
-const KAKAO_PLACE_URL = /^https?:\/\/place\.map\.kakao\.com\/\d{1,20}$/;
+import { isPoint, isSamePlaceRef, PlaceRef } from 'src/domain/common/place-ref';
 
 /**
- * 장소 검색 결과가 식당·카페면 우리 식당 종류와 카카오 장소 id·주소를 돌려준다. 아니면 빈 값.
+ * 장소 검색 결과가 식당·카페면 우리 식당 종류(key·label)를 돌려준다. 아니면 undefined.
  * 카카오 분류 원문(category_name)은 여기서 종류 key 로 바꾸고 저장하지 않는다.
- * 지도에서 직접 고른 위치·옛 화면은 이 값들을 보내지 않으니 지금처럼 동작한다.
+ * 카카오 장소 id 가 없는 값(지도에서 찍은 점)은 식당으로 보지 않는다.
  */
-export function restaurantInfoOf(
+export function placeTypeOfPayload(
   payload: unknown,
-): Pick<LocationCandidate, 'placeType' | 'placeId' | 'placeUrl'> {
-  if (!payload || typeof payload !== 'object') return {};
+  ref: PlaceRef,
+): LocationCandidate['placeType'] {
+  if (!ref.placeId || !payload || typeof payload !== 'object') return undefined;
   const p = payload as Record<string, unknown>;
   const categoryName =
     typeof p.categoryName === 'string' && p.categoryName.length <= 100
@@ -31,61 +30,15 @@ export function restaurantInfoOf(
     typeof p.categoryGroupCode === 'string' && p.categoryGroupCode.length <= 10
       ? p.categoryGroupCode
       : undefined;
-  const placeType = placeTypeOf(categoryName, groupCode);
-  if (!placeType) return {};
-  const out: Pick<LocationCandidate, 'placeType' | 'placeId' | 'placeUrl'> = {
-    placeType,
-  };
-  if (typeof p.placeId === 'string' && /^\d{1,20}$/.test(p.placeId))
-    out.placeId = p.placeId;
-  if (typeof p.placeUrl === 'string' && KAKAO_PLACE_URL.test(p.placeUrl))
-    out.placeUrl = p.placeUrl;
-  return out;
+  return placeTypeOf(categoryName, groupCode);
 }
 
-/** 같은 장소로 보는 거리(m). 지하철역 출구·건물 입구처럼 좌표가 조금 다른 경우를 묶는다 */
-export const SAME_PLACE_METERS = 30;
+/** 지도에서 찍은 곳의 대체 글자 */
+export const POINT_LABEL = '지도에서 고른 위치';
 
-const norm = (v: unknown) =>
-  typeof v === 'string' ? v.trim().replace(/\s+/g, ' ') : '';
-
-/** 두 좌표 사이 거리(m) */
-export function distanceMeters(
-  a: { lat: number; lng: number },
-  b: { lat: number; lng: number },
-): number {
-  const rad = (d: number) => (d * Math.PI) / 180;
-  const dLat = rad(b.lat - a.lat);
-  const dLng = rad(b.lng - a.lng);
-  const h =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
-  return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(h)));
-}
-
-/**
- * 같은 장소인가. 이름이 같아야 하고, 주소도 같거나 30m 안이어야 한다.
- * - 검색 결과를 두 사람이 고른 경우: 이름·주소가 같다
- * - 지도에서 거의 같은 곳을 누른 경우: 이름(주소로 채운 이름)이 같고 30m 안이다
- * 같은 건물의 다른 가게는 주소가 같아도 이름이 달라 따로 둔다.
- * 주소를 못 찾은 지도 위치('지도에서 고른 위치')끼리는 거리로만 묶인다.
- */
-export function isSamePlace(
-  a: Pick<LocationCandidate, 'placeName' | 'lat' | 'lng' | 'address'>,
-  b: Pick<LocationCandidate, 'placeName' | 'lat' | 'lng' | 'address'>,
-): boolean {
-  const nameA = norm(a.placeName);
-  if (nameA.length === 0 || nameA !== norm(b.placeName)) return false;
-  const addrA = norm(a.address);
-  if (addrA.length > 0 && addrA === norm(b.address)) return true;
-  return (
-    Number.isFinite(a.lat) &&
-    Number.isFinite(a.lng) &&
-    Number.isFinite(b.lat) &&
-    Number.isFinite(b.lng) &&
-    distanceMeters(a, b) <= SAME_PLACE_METERS
-  );
-}
+/** 장소 참조로 보일 글자: 사용자가 친 검색어, 점이면 '지도에서 고른 위치' */
+export const labelOfRef = (ref: PlaceRef): string =>
+  isPoint(ref) ? POINT_LABEL : (ref.query ?? POINT_LABEL);
 
 @Injectable()
 export class LocationService extends BaseService<LocationStore> {
@@ -290,12 +243,7 @@ export class LocationService extends BaseService<LocationStore> {
    * 후보 추가를 검증합니다
    */
   private validateAddCandidate(roomId: string, payload: any): boolean {
-    if (!payload.placeName || typeof payload.placeName !== 'string')
-      return false;
-    if (typeof payload.lat !== 'number' || typeof payload.lng !== 'number')
-      return false;
-    if (payload.lat < -90 || payload.lat > 90) return false;
-    if (payload.lng < -180 || payload.lng > 180) return false;
+    if (!payload?.ref || typeof payload.ref !== 'object') return false;
 
     const state = this.getStepState(roomId);
     if (!state) return false;
@@ -416,45 +364,29 @@ export class LocationService extends BaseService<LocationStore> {
    */
   addCandidate({
     roomId,
-    placeName,
-    lat,
-    lng,
-    address,
+    ref,
     userId,
-    restaurant = {},
+    placeType,
   }: {
     roomId: string;
-    placeName: string;
-    lat: number;
-    lng: number;
-    address: string;
+    ref: PlaceRef;
     userId: string;
-    restaurant?: Pick<LocationCandidate, 'placeType' | 'placeId' | 'placeUrl'>;
+    placeType?: LocationCandidate['placeType'];
   }): {
     replaced?: LocationCandidate;
     duplicateOf?: LocationCandidate;
-    /** 같은 장소 후보에 식당 정보를 새로 채웠다 */
-    enriched?: boolean;
   } {
     const state = this.getStepState(roomId);
     let replaced: LocationCandidate | undefined;
 
     // 이미 있는 장소면 새 후보를 만들지 않는다. 같은 장소가 두 줄로 나뉘어 표가 갈리던 문제(#153)
+    // 같은 카카오 장소 id, 또는 지도에서 30m 안을 찍은 점끼리 같은 장소로 본다
     const duplicateOf = state
       ? Array.from(state.candidates.values()).find((c) =>
-          isSamePlace(c, { placeName, lat, lng, address }),
+          isSamePlaceRef(c.ref, ref),
         )
       : undefined;
-    if (duplicateOf) {
-      // 지도에서 먼저 넣은 같은 장소를 검색으로 다시 넣으면 식당 정보만 채운다
-      if (!duplicateOf.placeType && restaurant.placeType) {
-        this.updateStepState(roomId, () =>
-          Object.assign(duplicateOf, restaurant),
-        );
-        return { duplicateOf, enriched: true };
-      }
-      return { duplicateOf };
-    }
+    if (duplicateOf) return { duplicateOf };
 
     // 동일한 userId가 이미 후보를 2개 추가했다면, 가장 새로운 후보를 삭제하고 새로 들어온 후보로 대체
     if (state) {
@@ -479,11 +411,9 @@ export class LocationService extends BaseService<LocationStore> {
     const candidate: LocationCandidate & { userId: string } = {
       id: candidateId,
       userId,
-      placeName,
-      lat,
-      lng,
-      address,
-      ...restaurant,
+      label: labelOfRef(ref),
+      ref,
+      ...(placeType ? { placeType } : {}),
     };
     this.updateStepState(roomId, (state) => {
       state.candidates.set(candidateId, candidate);
@@ -491,7 +421,7 @@ export class LocationService extends BaseService<LocationStore> {
     });
 
     this.logger.log(
-      `Added candidate ${candidateId} (${placeName}) to room ${roomId}`,
+      `Added candidate ${candidateId} (${candidate.label}) to room ${roomId}`,
     );
     return { replaced };
   }

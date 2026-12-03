@@ -134,7 +134,7 @@ describe('F55·F60 단계 결과 미확정 시 재선택', () => {
     const t = setup('announcement', 'restaurant');
     const room = t.store.getRoom(t.roomId)!;
     room.restaurant = {
-      initialRestaurants: [],
+      candidateIds: ['r1', 'r2'],
       restaurantUserList: new Map([
         ['1', 'r1'],
         ['2', 'r1'],
@@ -142,7 +142,7 @@ describe('F55·F60 단계 결과 미확정 시 재선택', () => {
         ['4', 'r2'],
       ]),
     };
-    room.final.restaurant = { id: 'r1', name: 'x', lat: 0, lng: 0 };
+    room.final.restaurant = { id: 'r1', label: 'x' };
     await t.complete();
     expect(t.persist).not.toHaveBeenCalled();
     expect(t.store.getStage(t.roomId)).toBe('restaurant');

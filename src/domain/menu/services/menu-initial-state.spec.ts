@@ -32,17 +32,15 @@ describe('MenuService request-initial-state', () => {
     }
   });
 
-  it('약속 장소가 식당이면 메뉴판 첫 상태에 식당 이름·종류를 싣고 그 종류 메뉴를 먼저 올린다', async () => {
+  it('약속 장소가 식당이면 메뉴판 첫 상태에 장소 참조·종류를 싣고 그 종류 메뉴를 먼저 올린다', async () => {
     const quiet = { log: () => {}, error: () => {}, warn: () => {} };
     const store = new RoomStoreService(quiet as never, {} as never);
     const roomId = 'announcement:9';
     store.ensureRoom(roomId);
     store.getFinalState(roomId)!.location = {
       id: 'c1',
-      placeName: '장어명가',
-      lat: 37,
-      lng: 127,
-      address: '',
+      label: '장어',
+      ref: { placeId: '31', query: '장어' },
       placeType: { key: 'eel', label: '장어' },
     };
     store.setStage(roomId, 'menu');
@@ -57,8 +55,10 @@ describe('MenuService request-initial-state', () => {
       .emit('request-initial-state', { roomId, stage: 'menu' });
     await new Promise((r) => setTimeout(r, 50));
     expect(sent).toHaveLength(1);
+    // 식당 이름은 화면이 ref 로 찾는다. 서버는 카카오 이름을 갖고 있지 않다(#176)
     expect(sent[0].initialState.place).toEqual({
-      placeName: '장어명가',
+      ref: { placeId: '31', query: '장어' },
+      placeLabel: '장어',
       label: '장어',
     });
     const menus = sent[0].initialState.availableMenus as Array<{

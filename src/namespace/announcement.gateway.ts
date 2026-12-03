@@ -36,7 +36,10 @@ import type { UserInfo } from 'src/domain/common/types';
 import type { ChatSendRequestDto } from 'src/domain/chat/dto';
 import type { MenuActionDto } from 'src/domain/menu/dto';
 import type { ExcludeMenuDto } from 'src/domain/exclude-menu/dto';
-import type { RestaurantActionDto } from 'src/domain/restaurant/dto';
+import type {
+  NameRestaurantDto,
+  RestaurantActionDto,
+} from 'src/domain/restaurant/dto';
 import type {
   AddLocationCandidateDto,
   CandidateIdDto,
@@ -47,7 +50,7 @@ import {
   validBoolean,
   validChatText,
   validId,
-  validLocation,
+  validPlaceRef,
   validMenuItem,
   seqOf,
   validClientMessageId,
@@ -409,7 +412,7 @@ export class AnnouncementGateway
     @WsRoom() roomId: string,
     @WsUser() userInfo: UserInfo,
   ) {
-    if (this.rejectIfInvalid(client, roomId, validLocation(payload) === null))
+    if (this.rejectIfInvalid(client, roomId, validPlaceRef(payload) === null))
       return;
     if (
       this.room.rejectIfLocked(
@@ -548,6 +551,40 @@ export class AnnouncementGateway
     )
       return;
     return this.restaurant.handlePickRestaurant(
+      client,
+      payload,
+      roomId,
+      userInfo,
+    );
+  }
+
+  // 친구들에게 보일 식당 이름(#176)
+  @SubscribeMessage('name-restaurant')
+  onNameRestaurant(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: NameRestaurantDto,
+    @WsRoom() roomId: string,
+    @WsUser() userInfo: UserInfo,
+  ) {
+    if (
+      this.rejectIfInvalid(
+        client,
+        roomId,
+        validId(payload, 'restaurantId') === null ||
+          typeof (payload as { name?: unknown })?.name !== 'string',
+      )
+    )
+      return;
+    if (
+      this.room.rejectIfLocked(
+        client,
+        roomId,
+        'name-restaurant',
+        seqOf(payload),
+      )
+    )
+      return;
+    return this.restaurant.handleNameRestaurant(
       client,
       payload,
       roomId,

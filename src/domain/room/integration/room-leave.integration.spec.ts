@@ -95,10 +95,7 @@ describe('참여 취소 알림', () => {
     // 남은 두 명만으로 진행
     // 후보가 있어야 투표 단계로 간다(재리뷰 N1)
     a.socket.emit('add-location-candidate', {
-      placeName: '합정',
-      lat: 37.55,
-      lng: 126.91,
-      address: '합정',
+      ref: { placeId: '501', query: '합정' },
     });
     await a.waitFor('location-candidate-added');
     await allReadyAndAdvance([a, b], 'location-vote');
@@ -262,10 +259,7 @@ describe('참여 취소 알림', () => {
     // 2명만 준비해도 다음 단계로 간다
     // 후보가 있어야 투표 단계로 간다(재리뷰 N1)
     a.socket.emit('add-location-candidate', {
-      placeName: '합정',
-      lat: 37.55,
-      lng: 126.91,
-      address: '합정',
+      ref: { placeId: '501', query: '합정' },
     });
     await a.waitFor('location-candidate-added');
     await allReadyAndAdvance([a, b], 'location-vote');
