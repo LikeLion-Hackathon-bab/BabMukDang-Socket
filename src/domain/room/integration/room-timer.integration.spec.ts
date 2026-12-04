@@ -278,27 +278,143 @@ describe('단계 마감 타이머', () => {
     store.deleteRoom(ROOM);
   });
 
-  it('연장은 단계마다 한 번, 방 전체에 누가 늘렸는지 알린다', () => {
+  it('연장은 단계마다 방 3번·한 사람 2번, 누가 늘렸는지와 남은 횟수를 알린다', () => {
     const { store, h, sent, server } = setup(180_000);
+    store.stageExtendGapMs = 0;
     const ROOM = 'announcement:708';
     seed(store, ROOM, ['1', '2']);
     toMenu(store, ROOM);
     const before = store.getStageTimer(ROOM).deadlineAt!;
     const { client, sent: mine } = fakeClient();
+    const reasons = () =>
+      mine
+        .filter((s) => s.ev === 'action-rejected')
+        .map((s) => s.payload.reason);
     h.handleExtendStage(server, client, ROOM, { userId: '1' } as never);
-    const t = sent.find((s) => s.ev === 'stage-timer')!.payload;
+    const t = sent.filter((s) => s.ev === 'stage-timer').pop()!.payload;
     expect(t.deadlineAt).toBe(before + 500);
-    expect(t.extended).toBe(true);
-    expect(t.message).toBe('이름1님이 시간을 1분 늘렸어요.');
-    h.handleExtendStage(server, client, ROOM, { userId: '2' } as never);
-    expect(mine.find((s) => s.ev === 'action-rejected')?.payload.reason).toBe(
-      'extend-already-extended',
+    expect(t.extendsLeft).toBe(2);
+    expect(t.extended).toBe(false);
+    expect(t.message).toBe(
+      '이름1님이 시간을 1초 늘렸어요. (2번 더 늘릴 수 있어요)',
     );
-    expect(store.getStageTimer(ROOM).deadlineAt).toBe(before + 500);
+    h.handleExtendStage(server, client, ROOM, { userId: '1' } as never);
+    // 한 사람은 두 번까지
+    h.handleExtendStage(server, client, ROOM, { userId: '1' } as never);
+    expect(reasons()).toEqual(['extend-user-limit']);
+    h.handleExtendStage(server, client, ROOM, { userId: '2' } as never);
+    const last = sent.filter((s) => s.ev === 'stage-timer').pop()!.payload;
+    expect(last.extendsLeft).toBe(0);
+    expect(last.extended).toBe(true);
+    expect(last.message).toBe(
+      '이름2님이 시간을 1초 늘렸어요. (이번 단계 연장은 다 썼어요)',
+    );
+    h.handleExtendStage(server, client, ROOM, { userId: '2' } as never);
+    expect(reasons()).toEqual(['extend-user-limit', 'extend-limit']);
+    expect(store.getStageTimer(ROOM).deadlineAt).toBe(before + 1500);
     // 새 라운드면 다시 늘릴 수 있다
     store.startStageClock(ROOM);
-    expect(store.extendStage(ROOM)).toBe('ok');
+    expect(store.extendStage(ROOM, '1')).toBe('ok');
     store.deleteRoom(ROOM);
+  });
+
+  it('동시에 누른 연장은 한 번만 늘린다', () => {
+    const { store } = setup(180_000);
+    const ROOM = 'announcement:718';
+    seed(store, ROOM, ['1', '2']);
+    toMenu(store, ROOM);
+    const before = store.getStageTimer(ROOM).deadlineAt!;
+    expect(store.extendStage(ROOM, '1')).toBe('ok');
+    expect(store.extendStage(ROOM, '2')).toBe('just-extended');
+    expect(store.getStageTimer(ROOM).deadlineAt).toBe(before + 500);
+    store.deleteRoom(ROOM);
+  });
+
+  it('옛 스냅샷에서 이미 연장한 단계는 더 늘리지 않는다', () => {
+    const { store } = setup(180_000);
+    const ROOM = 'announcement:719';
+    seed(store, ROOM, ['1', '2']);
+    toMenu(store, ROOM);
+    const room = store.getRoom(ROOM)!;
+    room.extended = true;
+    room.extendCount = undefined;
+    expect(store.extendStage(ROOM, '1')).toBe('limit');
+    expect(store.getStageTimer(ROOM).extendsLeft).toBe(0);
+    store.deleteRoom(ROOM);
+  });
+
+  it('단계마다 기본 시간이 다르고, 설정으로 덮어쓸 수 있다', () => {
+    const store = new RoomStoreService(quiet as never, serverService);
+    store.stageTimerMs = undefined;
+    expect(store.stageDurationMs('date')).toBe(60_000);
+    expect(store.stageDurationMs('time')).toBe(45_000);
+    expect(store.stageDurationMs('location')).toBe(90_000);
+    expect(store.stageDurationMs('location-vote')).toBe(45_000);
+    expect(store.stageDurationMs('exclude-menu')).toBe(45_000);
+    expect(store.stageDurationMs('menu')).toBe(45_000);
+    expect(store.stageDurationMs('restaurant')).toBe(90_000);
+    process.env.ROOM_STAGE_TIMER_SECONDS_LOCATION_VOTE = '20';
+    expect(store.stageDurationMs('location-vote')).toBe(20_000);
+    delete process.env.ROOM_STAGE_TIMER_SECONDS_LOCATION_VOTE;
+    store.stageTimerMs = 120_000;
+    expect(store.stageDurationMs('menu')).toBe(120_000);
+    store.stageTimerMs = 0;
+    expect(store.isTimedStage('menu')).toBe(false);
+  });
+
+  it('3명 이상 방에서 한 명만 남으면 남은 시간을 한 번 줄이고, 누가 남았는지는 말하지 않는다', () => {
+    const { store, h, sent, server } = setup(180_000);
+    store.stageLastOneMs = 30_000;
+    const ROOM = 'announcement:720';
+    seed(store, ROOM, ['1', '2', '3']);
+    toMenu(store, ROOM);
+    const seq = store.getStageSeq(ROOM);
+    const nsp = server as never;
+    const ready = (u: string, isReady = true) => {
+      const { client } = fakeClient();
+      (client as unknown as { nsp: unknown }).nsp = nsp;
+      h.handleReadyState(client, { isReady, stageSeq: seq }, ROOM, {
+        userId: u,
+        username: u,
+      } as never);
+    };
+    ready('1');
+    expect(store.getStageTimer(ROOM).deadlineAt! - Date.now()).toBeGreaterThan(
+      100_000,
+    );
+    ready('2');
+    const left = store.getStageTimer(ROOM).deadlineAt! - Date.now();
+    expect(left).toBeLessThanOrEqual(30_000);
+    expect(left).toBeGreaterThan(25_000);
+    const msg = sent.filter((s) => s.ev === 'stage-timer').pop()!.payload;
+    expect(msg.shortened).toBe(true);
+    expect(msg.message).toBe('한 명만 남아서 남은 시간을 30초로 줄였어요.');
+    // 남은 사람은 늘릴 수 있다
+    expect(store.extendStage(ROOM, '3')).toBe('ok');
+    const extended = store.getStageTimer(ROOM).deadlineAt!;
+    // 준비를 풀었다 다시 해도 또 줄이지 않는다
+    ready('2', false);
+    ready('2');
+    expect(store.getStageTimer(ROOM).deadlineAt).toBe(extended);
+    store.deleteRoom(ROOM);
+  });
+
+  it('2명 방이나 마지막 식당 단계는 한 명 남아도 줄이지 않는다', () => {
+    const { store } = setup(180_000);
+    const ROOM = 'announcement:721';
+    seed(store, ROOM, ['1', '2']);
+    toMenu(store, ROOM);
+    store.updateParticipantReadyState(ROOM, '1', true);
+    expect(store.shortenForLastOne(ROOM)).toBe(false);
+    store.deleteRoom(ROOM);
+    const R3 = 'announcement:722';
+    seed(store, R3, ['1', '2', '3']);
+    toMenu(store, R3);
+    store.getRoom(R3)!.stage = 'restaurant';
+    store.updateParticipantReadyState(R3, '1', true);
+    store.updateParticipantReadyState(R3, '2', true);
+    expect(store.shortenForLastOne(R3)).toBe(false);
+    store.deleteRoom(R3);
   });
 
   it('재시작으로 되살린 방은 남은 마감을 다시 건다(너무 짧으면 조금 늘림)', () => {

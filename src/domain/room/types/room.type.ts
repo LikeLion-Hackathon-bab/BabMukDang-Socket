@@ -56,8 +56,16 @@ export interface RoomStore {
   stageSeq?: number;
   /** 지금 단계의 마감 시각(epoch ms, 서버 기준). 없으면 타이머 없음(대기·완료 단계, 멈춤) */
   deadlineAt?: number;
-  /** 지금 단계에서 연장을 이미 썼는지 */
+  /** 지금 단계에서 연장을 이미 썼는지(옛 스냅샷. 새 방은 extendCount 를 쓴다) */
   extended?: boolean;
+  /** 지금 단계에서 연장한 횟수 */
+  extendCount?: number;
+  /** 지금 단계에서 사람마다 연장한 횟수(userId → 횟수) */
+  extendedByUser?: Record<string, number>;
+  /** 지금 단계에서 마지막으로 연장한 시각(epoch ms). 동시에 누른 연장을 한 번으로 묶는다 */
+  lastExtendAt?: number;
+  /** 지금 단계에서 '한 명만 남음'으로 남은 시간을 이미 줄였는지 */
+  shortened?: boolean;
   /** 재조율(앞 단계로 돌아가기)을 쓴 횟수 */
   recoordinations?: number;
   /** 마지막으로 준 채팅 번호 */

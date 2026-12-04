@@ -43,6 +43,27 @@ export const RECOORDINATE_TARGETS: readonly string[] = [
 ];
 
 /** 환경 변수의 초. 숫자가 아니거나 음수면 기본값 */
+/** 단계마다 기본 마감 시간(초). 고르거나 검색하는 단계는 길게, 누르기만 하는 투표는 짧게 */
+export const STAGE_TIMER_DEFAULT_SECONDS: Record<string, number> = {
+  date: 60,
+  time: 45,
+  location: 90,
+  'location-vote': 45,
+  'exclude-menu': 45,
+  menu: 45,
+  restaurant: 90,
+};
+/** 표에 없는 단계의 기본 마감 시간(초) */
+const STAGE_TIMER_FALLBACK_SECONDS = 60;
+
+/** 값이 없거나 비었으면 undefined, 있으면 ms */
+function envSecondsOrUndefined(name: string): number | undefined {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === '') return undefined;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n * 1000 : undefined;
+}
+
 function envSeconds(name: string, fallback: number): number {
   const raw = process.env[name];
   if (raw === undefined || raw.trim() === '') return fallback;
@@ -132,12 +153,25 @@ export class RoomStoreService
     (Number(process.env.ROOM_SNAPSHOT_TTL_SECONDS) || 3 * 24 * 3600) * 1000;
   sweepIntervalMs = 60_000;
   /**
-   * 단계 마감 타이머 길이(서버 기준). 0 이면 끈다.
+   * 단계 마감 타이머 길이를 모든 단계에 똑같이 덮어쓴다(서버 기준). 0 이면 끈다.
+   * 비워 두면 단계마다 STAGE_TIMER_DEFAULT_SECONDS 를 쓴다.
    * 대기(waiting)·완료(finish)에는 걸지 않는다. 대기는 아직 안 들어온 친구가 있을 수 있어 전원 준비로만 시작한다.
    */
-  stageTimerMs = envSeconds('ROOM_STAGE_TIMER_SECONDS', 180) * 1000;
-  /** 연장 한 번에 늘리는 시간. 단계마다 한 번 */
-  stageExtendMs = envSeconds('ROOM_STAGE_EXTEND_SECONDS', 60) * 1000;
+  stageTimerMs: number | undefined = envSecondsOrUndefined(
+    'ROOM_STAGE_TIMER_SECONDS',
+  );
+  /** 연장 한 번에 늘리는 시간 */
+  stageExtendMs = envSeconds('ROOM_STAGE_EXTEND_SECONDS', 30) * 1000;
+  /** 한 단계에서 방 전체가 연장할 수 있는 횟수 */
+  stageExtendMax = envSeconds('ROOM_STAGE_EXTEND_MAX', 3);
+  /** 한 단계에서 한 사람이 연장할 수 있는 횟수. 한 사람이 방 한도를 혼자 다 쓰지 못하게 한다 */
+  stageExtendPerUser = envSeconds('ROOM_STAGE_EXTEND_PER_USER', 2);
+  /** 이 시간 안에 또 온 연장은 받지 않는다. 두 사람이 동시에 눌러 두 번 늘어나는 것을 막는다 */
+  stageExtendGapMs = 2000;
+  /** 한 명만 남았을 때 줄이는 남은 시간. 0 이면 줄이지 않는다 */
+  stageLastOneMs = envSeconds('ROOM_STAGE_LAST_ONE_SECONDS', 30) * 1000;
+  /** '한 명만 남음' 줄이기는 이 인원 이상인 방에서만 한다(2명 방에서 한 명 준비는 절반이라 재촉이 된다) */
+  stageLastOneMinPeople = 3;
   /** 재시작으로 되살린 방의 마감이 이보다 가까우면 이만큼으로 늘린다(들어와서 볼 시간) */
   stageRestoreGraceMs = 30_000;
   /** 재조율(앞 단계로 돌아가기)은 방마다 이 횟수까지 */
@@ -723,7 +757,22 @@ export class RoomStoreService
   // ===== 단계 마감 타이머 =====
   /** 마감 타이머를 거는 단계인지 */
   isTimedStage(stage: string): boolean {
-    return this.stageTimerMs > 0 && stage !== 'waiting' && stage !== 'finish';
+    return this.stageTimerMs !== 0 && stage !== 'waiting' && stage !== 'finish';
+  }
+
+  /**
+   * 단계의 기본 마감 시간(ms).
+   * ROOM_STAGE_TIMER_SECONDS_<STAGE>(예: _LOCATION_VOTE) → ROOM_STAGE_TIMER_SECONDS(모든 단계) → 단계 표 순서로 찾는다.
+   */
+  stageDurationMs(stage: string): number {
+    const key = `ROOM_STAGE_TIMER_SECONDS_${stage.toUpperCase().replace(/-/g, '_')}`;
+    const own = envSecondsOrUndefined(key);
+    if (own !== undefined && own > 0) return own;
+    if (this.stageTimerMs !== undefined) return this.stageTimerMs;
+    return (
+      (STAGE_TIMER_DEFAULT_SECONDS[stage] ?? STAGE_TIMER_FALLBACK_SECONDS) *
+      1000
+    );
   }
 
   /**
@@ -735,12 +784,17 @@ export class RoomStoreService
     if (!room) return;
     room.stageSeq = (room.stageSeq ?? 0) + 1;
     room.extended = false;
+    room.extendCount = 0;
+    room.extendedByUser = {};
+    room.lastExtendAt = undefined;
+    room.shortened = false;
     room.timerSettled = false;
     this.clearStageTimer(roomId);
     room.deadlineAt = undefined;
     if (this.isTimedStage(room.stage)) {
-      room.deadlineAt = Date.now() + this.stageTimerMs;
-      this.scheduleStageTimer(room, this.stageTimerMs);
+      const ms = this.stageDurationMs(room.stage);
+      room.deadlineAt = Date.now() + ms;
+      this.scheduleStageTimer(room, ms);
     }
     this.markDirty(roomId);
   }
@@ -779,33 +833,88 @@ export class RoomStoreService
     if (!room || room.deadlineAt !== undefined || room.timerSettled)
       return false;
     if (!this.isTimedStage(room.stage) || this.isLocked(roomId)) return false;
-    room.deadlineAt = Date.now() + this.stageTimerMs;
-    this.scheduleStageTimer(room, this.stageTimerMs);
+    const ms = this.stageDurationMs(room.stage);
+    room.deadlineAt = Date.now() + ms;
+    this.scheduleStageTimer(room, ms);
     this.markDirty(roomId);
     return true;
   }
 
+  /** 지금 단계에서 연장한 횟수. 옛 스냅샷(extended 만 있음)은 다 쓴 것으로 본다 */
+  private extendCountOf(room: RoomStore): number {
+    if (typeof room.extendCount === 'number') return room.extendCount;
+    return room.extended ? this.stageExtendMax : 0;
+  }
+
   /**
-   * 지금 단계 마감을 한 번 늘린다. 이유가 있으면 그 이유 문자열을 돌려준다.
+   * 지금 단계 마감을 한 번 늘린다. 못 늘리면 그 이유 문자열을 돌려준다.
    * - no-timer: 타이머가 없는 단계이거나 멈춤
-   * - already-extended: 이 단계에서 이미 늘림
+   * - limit: 이 단계에서 방 전체 연장 횟수를 다 씀
+   * - user-limit: 이 사람이 이 단계에서 쓸 수 있는 횟수를 다 씀
+   * - just-extended: 방금 다른 사람이 늘림(동시에 누름)
    * - locked: 모두 준비해 넘어가는 중
    * - expired: 이미 마감 시각이 지남
    */
   extendStage(
     roomId: Id,
-  ): 'ok' | 'no-timer' | 'already-extended' | 'locked' | 'expired' {
+    userId?: string,
+  ):
+    | 'ok'
+    | 'no-timer'
+    | 'limit'
+    | 'user-limit'
+    | 'just-extended'
+    | 'locked'
+    | 'expired' {
     const room = this.rooms.get(roomId);
     if (!room || room.deadlineAt === undefined) return 'no-timer';
-    if (room.extended) return 'already-extended';
-    if (this.isLocked(roomId)) return 'locked';
     const now = Date.now();
     if (now >= room.deadlineAt) return 'expired';
+    if (this.isLocked(roomId)) return 'locked';
+    const count = this.extendCountOf(room);
+    if (count >= this.stageExtendMax) return 'limit';
+    if (
+      room.lastExtendAt !== undefined &&
+      now - room.lastExtendAt < this.stageExtendGapMs
+    )
+      return 'just-extended';
+    const byUser = room.extendedByUser ?? {};
+    if (
+      userId !== undefined &&
+      (byUser[userId] ?? 0) >= this.stageExtendPerUser
+    )
+      return 'user-limit';
     room.deadlineAt += this.stageExtendMs;
-    room.extended = true;
+    room.extendCount = count + 1;
+    room.extended = room.extendCount >= this.stageExtendMax;
+    if (userId !== undefined)
+      room.extendedByUser = { ...byUser, [userId]: (byUser[userId] ?? 0) + 1 };
+    room.lastExtendAt = now;
     this.scheduleStageTimer(room, room.deadlineAt - now);
     this.markDirty(roomId);
     return 'ok';
+  }
+
+  /**
+   * 3명 이상 방에서 한 명 빼고 모두 준비했으면 남은 시간을 짧게 줄인다. 단계마다 한 번만 한다.
+   * 마지막 식당 단계는 마감돼도 자동 확정하지 않으므로 줄이지 않는다. 줄였으면 true.
+   */
+  shortenForLastOne(roomId: Id): boolean {
+    const room = this.rooms.get(roomId);
+    if (!room || room.deadlineAt === undefined || room.shortened) return false;
+    if (this.stageLastOneMs <= 0 || room.stage === 'restaurant') return false;
+    const total = room.participants.size;
+    if (total < this.stageLastOneMinPeople) return false;
+    if (this.getParticipantReadyCount(roomId) !== total - 1) return false;
+    if (this.isLocked(roomId)) return false;
+    const now = Date.now();
+    if (room.deadlineAt - now <= this.stageLastOneMs) return false;
+    room.deadlineAt = now + this.stageLastOneMs;
+    room.shortened = true;
+    // 앞당긴 마감에 맞춰 다시 건다(지금 걸린 타이머는 더 늦게 울린다)
+    this.scheduleStageTimer(room, this.stageLastOneMs);
+    this.markDirty(roomId);
+    return true;
   }
 
   /** 마감 시각이 지났는지(타이머 콜백이 돌기 전이라도 서버 시각으로 본다) */
@@ -826,15 +935,25 @@ export class RoomStoreService
     serverNow: number;
     extended: boolean;
     extendMs: number;
+    extendsLeft: number;
+    extendMax: number;
+    durationMs: number | null;
   } {
     const room = this.rooms.get(roomId);
+    const count = room ? this.extendCountOf(room) : 0;
+    const left = Math.max(0, this.stageExtendMax - count);
+    const stage = room?.stage ?? 'waiting';
     return {
-      stage: room?.stage ?? 'waiting',
+      stage,
       stageSeq: room?.stageSeq ?? 0,
       deadlineAt: room?.deadlineAt ?? null,
       serverNow: Date.now(),
-      extended: room?.extended === true,
+      // 옛 화면은 extended 가 true 면 연장 버튼을 숨긴다. 남은 횟수가 없을 때만 true
+      extended: left === 0,
       extendMs: this.stageExtendMs,
+      extendsLeft: left,
+      extendMax: this.stageExtendMax,
+      durationMs: this.isTimedStage(stage) ? this.stageDurationMs(stage) : null,
     };
   }
 

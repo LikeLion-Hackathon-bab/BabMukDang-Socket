@@ -3,7 +3,7 @@ import { Socket } from 'socket.io';
 import type { UserInfo } from 'src/domain/common/types';
 import { WsLogger } from 'src/domain/common/logger/ws-logger.service';
 import { RoomStoreService } from '../services/room.service';
-import { Server } from 'socket.io';
+import { Namespace, Server } from 'socket.io';
 import {
   AnnouncementStage,
   AnnouncementStageMap,
@@ -66,13 +66,24 @@ export const STAGE_OF_EVENT: Record<string, string> = {
 
 /** extend-stage 를 못 받았을 때 안내 */
 const EXTEND_FAIL_MESSAGE: Record<
-  'no-timer' | 'already-extended' | 'locked' | 'expired',
+  'no-timer' | 'limit' | 'user-limit' | 'just-extended' | 'locked' | 'expired',
   string
 > = {
   'no-timer': '지금 단계는 시간 제한이 없어요.',
-  'already-extended': '이 단계에서는 이미 시간을 늘렸어요.',
+  limit: '이번 단계 연장은 다 썼어요.',
+  'user-limit': '이번 단계에서 늘릴 수 있는 횟수를 다 썼어요.',
+  'just-extended': '방금 다른 친구가 시간을 늘렸어요.',
   locked: '모두 준비해서 지금은 늘릴 수 없어요.',
   expired: '시간이 이미 끝났어요.',
+};
+
+/** 30초, 1분, 1분 30초 */
+const durationLabel = (ms: number): string => {
+  const total = Math.round(ms / 1000);
+  const m = Math.floor(total / 60);
+  const sec = total % 60;
+  if (m === 0) return `${sec}초`;
+  return sec === 0 ? `${m}분` : `${m}분 ${sec}초`;
 };
 
 /** 재조율 안내에 쓰는 단계 이름(조사 '를'이 붙는다) */
@@ -173,6 +184,7 @@ export class RoomHandlers {
       readyCount: this.roomService.getParticipantReadyCount(roomId),
       participantCount: this.roomService.getParticipantCount(roomId),
     });
+    if (isReady) this.shortenIfLastOne(client.nsp, roomId);
 
     // 성공 응답
     // client.emit('ready-state-success', {
@@ -256,6 +268,9 @@ export class RoomHandlers {
       serverNow: t.serverNow,
       extended: t.extended,
       extendMs: t.extendMs,
+      extendsLeft: t.extendsLeft,
+      extendMax: t.extendMax,
+      durationMs: t.durationMs,
     };
   }
 
@@ -436,7 +451,7 @@ export class RoomHandlers {
   ) {
     if (this.isStaleSeq(roomId, stageSeq))
       return this.rejectStale(client, roomId, 'extend-stage');
-    const result = this.roomService.extendStage(roomId);
+    const result = this.roomService.extendStage(roomId, userInfo.userId);
     if (result !== 'ok') {
       client.emit('action-rejected', {
         reason: `extend-${result}`,
@@ -451,12 +466,33 @@ export class RoomHandlers {
       userInfo.username ||
       '';
     this.logger.log(`User ${userInfo.userId} extended stage in room ${roomId}`);
+    const timer = this.roomService.getStageTimer(roomId);
+    const added = durationLabel(timer.extendMs);
+    const rest =
+      timer.extendsLeft > 0
+        ? `(${timer.extendsLeft}번 더 늘릴 수 있어요)`
+        : '(이번 단계 연장은 다 썼어요)';
     server.to(roomId).emit('stage-timer', {
-      ...this.roomService.getStageTimer(roomId),
+      ...timer,
       extendedBy: name,
       message: name
-        ? `${name}님이 시간을 1분 늘렸어요.`
-        : '시간을 1분 늘렸어요.',
+        ? `${name}님이 시간을 ${added} 늘렸어요. ${rest}`
+        : `시간을 ${added} 늘렸어요. ${rest}`,
+    });
+  }
+
+  /**
+   * 3명 이상 방에서 한 명만 남으면 남은 시간을 줄이고 방에 알린다.
+   * 누가 남았는지는 말하지 않는다. 남은 사람은 연장을 쓸 수 있다.
+   */
+  private shortenIfLastOne(server: Server | Namespace, roomId: string) {
+    if (!this.roomService.shortenForLastOne(roomId)) return;
+    const timer = this.roomService.getStageTimer(roomId);
+    this.logger.log(`Shortened stage timer for last one in room ${roomId}`);
+    server.to(roomId).emit('stage-timer', {
+      ...timer,
+      shortened: true,
+      message: `한 명만 남아서 남은 시간을 ${durationLabel(this.roomService.stageLastOneMs)}로 줄였어요.`,
     });
   }
 
