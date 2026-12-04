@@ -124,14 +124,16 @@ describe('채팅 ACK·중복 방지·번호', () => {
       serverNow: number;
     }>('stage-changed', (p) => p.stage === 'location', 9000, since);
     expect(changed.stageSeq).toBe(1);
-    expect(changed.deadlineAt - changed.serverNow).toBeGreaterThan(170_000);
+    // 장소 후보 단계 기본 90초
+    expect(changed.deadlineAt - changed.serverNow).toBeGreaterThan(80_000);
+    expect(changed.deadlineAt - changed.serverNow).toBeLessThanOrEqual(90_000);
 
     a.socket.emit('extend-stage', { stageSeq: changed.stageSeq });
     const t = await b.waitFor<{ deadlineAt: number; message: string }>(
       'stage-timer',
       (p) => !!p.message,
     );
-    expect(t.deadlineAt).toBe(changed.deadlineAt + 60_000);
+    expect(t.deadlineAt).toBe(changed.deadlineAt + 30_000);
 
     const s2 = Date.now();
     b.socket.emit('sync-room');
