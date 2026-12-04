@@ -3,7 +3,7 @@ import {
   validChatText,
   validDates,
   validId,
-  validLocation,
+  validPlaceRef,
   validMenuItem,
   validTimes,
   WS_LIMITS,
@@ -59,18 +59,22 @@ describe('소켓 입력 검사', () => {
     expect(validMenuItem({ code: 'A', label: 'x'.repeat(101) })).toBeNull();
   });
 
-  it('장소는 좌표 범위와 주소 길이를 본다', () => {
-    expect(validLocation({ lat: 37.5, lng: 127, address: '서울' })).toEqual({
+  it('장소는 장소 참조만 받는다(#176)', () => {
+    expect(validPlaceRef({ ref: { lat: 37.5, lng: 127 } })).toEqual({
       lat: 37.5,
       lng: 127,
-      address: '서울',
     });
-    expect(validLocation({ lat: 37.5, lng: 127 })).not.toBeNull();
-    expect(validLocation({ lat: '37', lng: 127 })).toBeNull();
-    expect(validLocation({ lat: NaN, lng: 127 })).toBeNull();
-    expect(validLocation({ lat: 91, lng: 127 })).toBeNull();
     expect(
-      validLocation({ lat: 37, lng: 127, address: 'x'.repeat(256) }),
-    ).toBeNull();
+      validPlaceRef({ ref: { placeId: '9', query: '강남역', placeName: 'x' } }),
+    ).toEqual({
+      placeId: '9',
+      placeUrl: 'https://place.map.kakao.com/9',
+      query: '강남역',
+    });
+    expect(validPlaceRef({ lat: 37.5, lng: 127 })).toBeNull();
+    expect(validPlaceRef({ ref: { lat: '37', lng: 127 } })).toBeNull();
+    expect(validPlaceRef({ ref: { lat: 91, lng: 127 } })).toBeNull();
+    expect(validPlaceRef({ ref: { placeId: '9' } })).toBeNull();
+    expect(validPlaceRef({ ref: { query: 'x'.repeat(101) } })).toBeNull();
   });
 });

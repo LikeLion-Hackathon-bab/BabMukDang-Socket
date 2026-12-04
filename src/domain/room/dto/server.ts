@@ -110,20 +110,6 @@ export class InvitationResultRequestDto {
   };
 }
 
-export interface RestaurantInfo {
-  placeId: string;
-  placeName: string;
-  addressName: string;
-  roadAddressName: string;
-  phoneNumber: string;
-  placeUrl: string;
-  categoryGroupCode: string;
-  categoryGroupName: string;
-  categoryName: string;
-  x: number;
-  y: number;
-}
-
 /** Spring → Socket 참여 취소 알림 (contracts/participation-cancel.md §3) */
 export class LeaveRoomDto {
   // 계약은 문자열이지만 숫자로 와도 받는다(방 생성 participants[].userId 와 같은 문자열로 맞춤)

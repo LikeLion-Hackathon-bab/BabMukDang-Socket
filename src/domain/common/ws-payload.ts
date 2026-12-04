@@ -1,3 +1,4 @@
+import { parsePlaceRef, PlaceRef } from './place-ref';
 import type { Socket } from 'socket.io';
 
 /**
@@ -78,23 +79,9 @@ export const validMenuItem = (
   return { code, label };
 };
 
-export const validLocation = (
-  payload: unknown,
-): { lat: number; lng: number; address: string } | null => {
-  const lat = field(payload, 'lat');
-  const lng = field(payload, 'lng');
-  const address = field(payload, 'address') ?? '';
-  if (typeof lat !== 'number' || !Number.isFinite(lat) || Math.abs(lat) > 90)
-    return null;
-  if (typeof lng !== 'number' || !Number.isFinite(lng) || Math.abs(lng) > 180)
-    return null;
-  if (
-    typeof address !== 'string' ||
-    address.length > WS_LIMITS.maxAddressLength
-  )
-    return null;
-  return { lat, lng, address };
-};
+/** 장소 후보의 장소 참조(#176). 카카오 이름·주소·좌표는 받지 않는다 */
+export const validPlaceRef = (payload: unknown): PlaceRef | null =>
+  parsePlaceRef(field(payload, 'ref')) ?? null;
 
 /** 다른 action-rejected 와 같은 {reason, stage, message} 모양으로 보낸 사람에게만 알린다 */
 export const rejectInvalid = (

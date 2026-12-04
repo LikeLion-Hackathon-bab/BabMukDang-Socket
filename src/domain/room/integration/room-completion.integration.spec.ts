@@ -43,7 +43,7 @@ async function setup() {
     recentMenu: [] as never,
   });
   store.setStage(ROOM, 'restaurant');
-  store.getFinalState(ROOM)!.restaurant = { name: '초밥집' } as never;
+  store.getFinalState(ROOM)!.restaurant = { id: '', label: '초밥집' };
   const emitted: Array<{ ev: string; at: number; payload: unknown }> = [];
   const server = {
     to: () => ({
@@ -153,28 +153,22 @@ describe('공고 409 저장값 채택 (contracts/meeting-result.md)', () => {
     ctx = await setup();
     ctx.spring.stored.set('77', '초밥집'); // 앞 요청이 늦게 커밋됨
     ctx.store.getFinalState(ROOM)!.restaurant = {
-      name: '돈까스집',
-      place_name: '돈까스집',
-    } as never;
+      id: '',
+      label: '돈까스집',
+    };
     ctx.readyAll();
     await sleep(3500);
     expect(ctx.spring.calls.map((c) => c.restaurant)).toEqual(['돈까스집']);
     expect(ctx.count('meeting-save-failed')).toBe(0);
     expect(ctx.stageChanges()).toEqual(['finish']);
-    const fin = ctx.store.getFinalState(ROOM)!.restaurant as unknown as {
-      name: string;
-      place_name: string;
-    };
-    expect([fin.name, fin.place_name]).toEqual(['초밥집', '초밥집']);
+    expect(ctx.store.getFinalState(ROOM)!.restaurant!.label).toBe('초밥집');
     expect(ctx.count('final-state-response')).toBe(1);
   });
 
   it('(R2-1) 저장 대기 중 해산·재시드되면 옛 409 채택값을 새 방에 방송하지 않는다', async () => {
     ctx = await setup();
     ctx.spring.stored.set('77', '초밥집'); // 다른 값이 이미 저장됨 → 409 data
-    ctx.store.getFinalState(ROOM)!.restaurant = {
-      name: '돈까스집',
-    } as never;
+    ctx.store.getFinalState(ROOM)!.restaurant = { id: '', label: '돈까스집' };
     ctx.spring.delayMs = 800;
     ctx.store
       .getEventEmitter()
@@ -209,34 +203,25 @@ describe('공고 409 저장값 채택 (contracts/meeting-result.md)', () => {
     expect(ctx.store.isTransitioning(ROOM)).toBe(false);
   });
 
-  it('(S6) 409 저장값과 같은 이름의 후보가 있으면 id·좌표·주소까지 그 후보로 채택한다', async () => {
+  it('(S6) 409 저장값이 다르면 그 글자로 확정한다. 장소 참조가 없던 저장값이면 id 를 비운다(#176)', async () => {
     ctx = await setup();
-    ctx.spring.stored.set('77', '초밥집');
+    ctx.spring.stored.set('77', '초밥 식당');
     const room = ctx.store.getRoom(ROOM)!;
     room.restaurant = {
-      initialRestaurants: [
-        { id: 'D', name: '돈까스집', lat: 1, lng: 1, address: 'd' },
-        { id: 'S', name: '초밥집', lat: 37.5, lng: 127.1, address: '초밥로 1' },
-      ],
+      candidateIds: ['D', 'S'],
       restaurantUserList: new Map(),
     };
     ctx.store.getFinalState(ROOM)!.restaurant = {
       id: 'D',
-      name: '돈까스집',
-      lat: 1,
-      lng: 1,
-      address: 'd',
+      label: '돈까스 식당',
+      ref: { placeId: 'D', query: '돈까스' },
     };
     ctx.readyAll();
     await sleep(3500);
     expect(ctx.stageChanges()).toEqual(['finish']);
-    expect(ctx.store.getFinalState(ROOM)!.restaurant).toMatchObject({
-      id: 'S',
-      name: '초밥집',
-      lat: 37.5,
-      lng: 127.1,
-      address: '초밥로 1',
-      place_name: '초밥집',
+    expect(ctx.store.getFinalState(ROOM)!.restaurant).toEqual({
+      id: '',
+      label: '초밥 식당',
     });
   });
 });
@@ -271,12 +256,10 @@ async function makeInvitationRoom(INV: string, people: string[]) {
     time: '13:00–14:00',
     location: {
       id: 'c',
-      placeName: '강남역 2번 출구',
-      lat: 0,
-      lng: 0,
-      address: '',
+      label: '강남역 2번 출구',
+      ref: { placeId: '8', query: '강남역 2번 출구' },
     },
-    restaurant: { name: '확정 초밥집', place_name: '확정 초밥집' },
+    restaurant: { id: '9', label: '확정 초밥집' },
   });
   const emitted: Array<{ ev: string; payload: unknown }> = [];
   const server = {
@@ -322,6 +305,8 @@ describe('초대방 결과 저장 (contracts/invitation-result.md)', () => {
       meetingAt: '2026-12-01T13:00:00+09:00',
       location: '강남역 2번 출구',
       restaurant: '확정 초밥집',
+      // 장소 참조만 보낸다(#176). 확정 식당에 참조가 없으면 빠진다
+      locationRef: { placeId: '8', query: '강남역 2번 출구' },
     });
     expect(ctx.stages()).toEqual(['finish']);
     // finish 에서 모두 준비 → meeting-saved, 방 삭제
@@ -358,8 +343,8 @@ describe('초대방 결과 저장 (contracts/invitation-result.md)', () => {
     await sleep(500);
     expect(ctx.stages()).toEqual(['finish']);
     const f = ctx.store.getFinalState(INV)!;
-    expect(f.restaurant!.name).toBe('먼저 커밋된 집');
-    expect(f.location!.placeName).toBe('역삼역');
+    expect(f.restaurant!.label).toBe('먼저 커밋된 집');
+    expect(f.location!.label).toBe('역삼역');
     expect([f.date, f.time]).toEqual(['26. 12. 01', '14:00']);
     expect(ctx.count('final-state-response')).toBe(1);
   });

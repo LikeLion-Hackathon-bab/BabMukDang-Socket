@@ -1,3 +1,4 @@
+import type { PlaceRef } from 'src/domain/common/place-ref';
 import { Injectable, Logger } from '@nestjs/common';
 import { HttpService } from '@nestjs/axios';
 import { AxiosError } from 'axios';
@@ -111,54 +112,24 @@ export const GROUP_ROOM_ID = /^g(\d+)$/;
 export const INVITATION_ROOM_ID = /^g?\d+$/;
 
 /**
- * 확정한 식당 위치(TimeToEat#470). 밥약 상세 지도에 쓴다. 선택 값이라 옛 Spring 은 무시한다.
- * 식당 고르기 단계의 카카오 검색 결과에서 가져온다.
+ * 초대 방 결과(contracts/invitation-result.md). location·restaurant 는 대체 글자(사용자 검색어, '{메뉴} 식당')다.
+ * 카카오 이름·좌표는 보내지 않고 장소 참조만 보낸다(#176). 참조는 선택 값이라 옛 Spring 은 무시한다.
  */
-export interface RestaurantPlace {
-  placeId?: string;
-  lat: number;
-  lng: number;
-  address?: string;
-  placeUrl?: string;
-}
-
-const text = (value: unknown, max: number): string | undefined =>
-  typeof value === 'string' && value.trim() && value.trim().length <= max
-    ? value.trim()
-    : undefined;
-
-/** 좌표가 숫자가 아니면 보내지 않는다(Spring 도 한 번 더 거른다). */
-export function restaurantPlaceOf(
-  restaurant: unknown,
-): RestaurantPlace | undefined {
-  if (!restaurant || typeof restaurant !== 'object') return undefined;
-  const r = restaurant as Record<string, unknown>;
-  const lat = Number(r.lat ?? r.y);
-  const lng = Number(r.lng ?? r.x);
-  if (
-    (r.lat ?? r.y) == null ||
-    (r.lng ?? r.x) == null ||
-    !Number.isFinite(lat) ||
-    !Number.isFinite(lng)
-  )
-    return undefined;
-  const place: RestaurantPlace = { lat, lng };
-  // 카카오 장소 id 는 숫자다. 약속 장소를 앞에 둔 식당(id 'place-…')처럼 다른 값은 보내지 않는다
-  const rawId = text(typeof r.id === 'number' ? String(r.id) : r.id, 64);
-  const placeId = rawId && /^\d+$/.test(rawId) ? rawId : undefined;
-  const address = text(r.road_address_name, 255) ?? text(r.address_name, 255);
-  const placeUrl = text(r.place_url, 512);
-  if (placeId) place.placeId = placeId;
-  if (address) place.address = address;
-  if (placeUrl) place.placeUrl = placeUrl;
-  return place;
-}
-
 export interface InvitationMeetingResult {
   meetingAt: string; // 오프셋 포함 ISO 8601 (예: 2026-12-01T13:00:00+09:00)
   location: string;
   restaurant: string;
-  restaurantPlace?: RestaurantPlace;
+  locationRef?: PlaceRef;
+  restaurantRef?: PlaceRef;
+}
+
+/** Spring 이 409 로 돌려주는 이미 저장된 결과. 참조는 검사 전 값이라 parsePlaceRef 로 고쳐 쓴다 */
+export interface StoredInvitationResult {
+  meetingAt?: string;
+  location?: string;
+  restaurant?: string;
+  locationRef?: unknown;
+  restaurantRef?: unknown;
 }
 
 type HttpResult<T> =
@@ -259,11 +230,11 @@ export class ServerService {
   async saveConfirmedRestaurant(
     postId: string,
     restaurant: string,
-    restaurantPlace?: RestaurantPlace,
-  ): Promise<{ restaurant: string } | undefined> {
-    return this.postRoomResult<{ restaurant: string }>(
+    restaurantRef?: PlaceRef,
+  ): Promise<{ restaurant: string; restaurantRef?: unknown } | undefined> {
+    return this.postRoomResult<{ restaurant: string; restaurantRef?: unknown }>(
       '/api/v1/meetings/' + encodeURIComponent(postId) + '/result',
-      restaurantPlace ? { restaurant, restaurantPlace } : { restaurant },
+      restaurantRef ? { restaurant, restaurantRef } : { restaurant },
     );
   }
 
@@ -274,14 +245,14 @@ export class ServerService {
   async saveInvitationResult(
     invitationId: string,
     result: InvitationMeetingResult,
-  ): Promise<InvitationMeetingResult | undefined> {
+  ): Promise<StoredInvitationResult | undefined> {
     const group = GROUP_ROOM_ID.exec(invitationId);
     if (group)
-      return this.postRoomResult<InvitationMeetingResult>(
+      return this.postRoomResult<StoredInvitationResult>(
         '/api/v1/meetings/invitation-groups/' + group[1] + '/result',
         { groupId: Number(group[1]), ...result },
       );
-    return this.postRoomResult<InvitationMeetingResult>(
+    return this.postRoomResult<StoredInvitationResult>(
       '/api/v1/meetings/invitations/' +
         encodeURIComponent(invitationId) +
         '/result',

@@ -34,13 +34,18 @@ type StageChanged = {
   reason?: string;
   message?: string;
 };
-type Cand = { id: string; placeName: string; lat: number; lng: number };
+type Cand = {
+  id: string;
+  label: string;
+  ref: { lat: number; lng: number };
+};
 type Menu = { code: string; label: string };
 type Restaurant = { id: string; name: string; place_name?: string };
+type FinalRestaurant = { id: string; label: string; ref?: unknown };
 type Final = {
   location?: Cand;
   menu?: Menu;
-  restaurant?: Restaurant;
+  restaurant?: FinalRestaurant;
   date?: string;
   time?: string;
 };
@@ -188,11 +193,9 @@ async function seedInvitation(
 /** 장소 3곳 추가 → 장소 투표 단계로. 후보 목록을 돌려준다 */
 async function addPlacesAndGoVote(clients: QaClient[]): Promise<Cand[]> {
   for (const [i, c] of clients.entries()) {
+    // 지도에서 찍은 점(사용자가 정한 좌표). 110m 씩 떨어져 서로 다른 후보다
     c.socket.emit('add-location-candidate', {
-      placeName: `place-${c.userId}`,
-      lat: 37.55 + i / 1000,
-      lng: 126.91,
-      address: `addr-${c.userId}`,
+      ref: { lat: 37.55 + i / 1000, lng: 126.91 },
     });
     await sleep(30);
   }
@@ -270,9 +273,8 @@ describe('게이트웨이 E2E (socket.io-client 3명)', () => {
 
     await allReadyAndAdvance(clients, 'location');
     const cands = await addPlacesAndGoVote(clients);
-    expect(cands.map((x) => x.placeName).sort()).toEqual(
-      users.map((u) => `place-${u}`),
-    );
+    expect(cands).toHaveLength(3);
+    expect(new Set(cands.map((x) => x.ref.lat)).size).toBe(3);
 
     // --- 장소: 1·1·1 동점 → 재투표 안내, 같은 단계, 준비 해제
     emitTogether(clients, 'vote-location', (_c, i) => ({
@@ -306,7 +308,7 @@ describe('게이트웨이 E2E (socket.io-client 3명)', () => {
       9000,
       since,
     );
-    expect(afterLocation.finalState.location!.placeName).toBe(winner.placeName);
+    expect(afterLocation.finalState.location!.ref).toEqual(winner.ref);
 
     // --- 메뉴 제외: a 가 된장찌개를 뺀다 → 투표 후보에서 빠지고 추천 요청에 실린다
     a.socket.emit('exclude-menu', { code: '04017001', label: '된장찌개' });
@@ -367,8 +369,8 @@ describe('게이트웨이 E2E (socket.io-client 3명)', () => {
     expect(rests.map((r) => r.id)).toEqual(['r1', 'r2', 'r3']);
     const q = upstreams.kakaoQueries.at(-1)!;
     expect(q.get('query')).toBe(menuWinner);
-    expect(Number(q.get('x'))).toBeCloseTo(winner.lng);
-    expect(Number(q.get('y'))).toBeCloseTo(winner.lat);
+    expect(Number(q.get('x'))).toBeCloseTo(winner.ref.lng);
+    expect(Number(q.get('y'))).toBeCloseTo(winner.ref.lat);
 
     // 1·1·1 동점이면 Spring 에 저장하지 않는다
     emitTogether(clients, 'pick-restaurant', (_c, i) => ({
@@ -390,6 +392,12 @@ describe('게이트웨이 E2E (socket.io-client 3명)', () => {
         l.find((x) => x.userId === '23')?.restaurantId === 'r2' &&
         l.filter((x) => x.restaurantId === 'r2').length === 2,
     );
+    // 친구들에게 보일 이름은 사람이 직접 적는다(#176)
+    a.socket.emit('name-restaurant', {
+      restaurantId: 'r2',
+      name: '합정 돈가스',
+    });
+    await b.waitFor('restaurant-names-updated');
     since = Date.now();
     await allReadyAndAdvance(clients, 'finish');
     const done = await c.waitFor<{ finalState: Final }>(
@@ -398,7 +406,8 @@ describe('게이트웨이 E2E (socket.io-client 3명)', () => {
       9000,
       since - 5000,
     );
-    expect(done.finalState.restaurant!.name).toBe('합정 돈가스');
+    expect(done.finalState.restaurant!.label).toBe('합정 돈가스');
+    expect(JSON.stringify(done.finalState)).not.toContain('126.92');
     const saved = spring.calls.filter((x) => x.id === roomId);
     expect(saved).toHaveLength(1);
     expect(saved[0].restaurant).toBe('합정 돈가스');
@@ -602,8 +611,17 @@ describe('게이트웨이 E2E (socket.io-client 3명)', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].body).toMatchObject({
       meetingAt: `${D4}T13:00:00+09:00`,
-      location: `place-${users[2]}`,
-      restaurant: '망원 돈가스',
+      // 대체 글자만 보낸다. 지도에서 찍은 곳·이름을 안 적은 식당(#176)
+      location: '지도에서 고른 위치',
+      restaurant: `${labels[1]} 식당`,
+      locationRef: cands[2].ref,
+      restaurantRef: {
+        placeId: 'r3',
+        placeUrl: 'https://place.map.kakao.com/r3',
+        query: labels[1],
+        group: 'FD6',
+        near: cands[2].ref,
+      },
     });
   });
 

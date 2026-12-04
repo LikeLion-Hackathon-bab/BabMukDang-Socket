@@ -30,7 +30,7 @@ const quiet = {
   warn: () => {},
   bind: () => ({ log: () => {} }),
 };
-type Cand = { id: string; placeName: string };
+type Cand = { id: string; label: string };
 
 describe('room lock (S1, S4)', () => {
   const users = ['11', '12', '13'];
@@ -53,16 +53,13 @@ describe('room lock (S1, S4)', () => {
     await allReadyAndAdvance(clients, 'location');
     clients.slice(0, 2).forEach((c, i) =>
       c.socket.emit('add-location-candidate', {
-        placeName: `cand-${c.userId}`,
-        lat: 37 + i / 10,
-        lng: 127,
-        address: `a${i}`,
+        ref: { placeId: String(100 + i), query: `cand-${c.userId}` },
       }),
     );
     await sleep(500);
     const lists = clients[0].of('location-candidate-added') as Cand[][];
     const byName = Object.fromEntries(
-      lists[lists.length - 1].map((x) => [x.placeName, x.id]),
+      lists[lists.length - 1].map((x) => [x.label, x.id]),
     );
     await allReadyAndAdvance(clients, 'location-vote');
     const [u1, u2, u3] = clients;
@@ -110,10 +107,9 @@ describe('room lock (S1, S4)', () => {
       store.setStage(ROOM, 'restaurant');
       const room = store.getRoom(ROOM)!;
       room.restaurant = {
-        initialRestaurants: [
-          { id: 'A', name: 'A집', lat: 0, lng: 0 },
-          { id: 'B', name: 'B집', lat: 0, lng: 0 },
-        ],
+        candidateIds: ['A', 'B'],
+        // 사람들이 적은 이름. 확정 식당의 대체 글자가 된다(#176)
+        names: { A: 'A집', B: 'B집' },
         restaurantUserList: new Map(),
       };
       users.forEach((u) => rs.pickRestaurant(ROOM, u, 'A'));
@@ -142,7 +138,7 @@ describe('room lock (S1, S4)', () => {
       await sleep(3500);
       expect(spring.calls.map((c) => c.restaurant)).toEqual(['A집']);
       expect(store.getStage(ROOM)).toBe('finish');
-      expect(store.getFinalState(ROOM)?.restaurant?.name).toBe('A집');
+      expect(store.getFinalState(ROOM)?.restaurant?.label).toBe('A집');
     } finally {
       await spring.stop();
     }

@@ -29,18 +29,12 @@ describe('장소 투표 직렬화', () => {
     store.setStage(R, 'location');
     loc.addCandidate({
       roomId: R,
-      placeName: 'A',
-      lat: 1,
-      lng: 2,
-      address: 'a',
+      ref: { placeId: '1', query: 'A' },
       userId: '1',
     });
     loc.addCandidate({
       roomId: R,
-      placeName: 'B',
-      lat: 3,
-      lng: 4,
-      address: 'b',
+      ref: { placeId: '2', query: 'B' },
       userId: '2',
     });
     store.setStage(R, 'location-vote');

@@ -7,8 +7,7 @@ describe('pick-restaurant', () => {
     const handlers = new RestaurantHandlers(
       { log: jest.fn() } as never,
       {
-        getRestaurant: (_roomId: string, id: string) =>
-          id === 'kakao-1' ? { id: 'kakao-1', name: '국밥집' } : undefined,
+        getCandidateIds: () => ['kakao-1'],
         pickRestaurant,
         getRestaurantUserListSerialized: () => [],
       } as never,

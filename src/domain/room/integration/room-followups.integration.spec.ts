@@ -105,7 +105,7 @@ async function setupSave(status: number, delayMs = 0) {
   const ROOM = 'announcement:81';
   seedThree(store, ROOM, ['1', '2', '3']);
   store.setStage(ROOM, 'restaurant');
-  store.getFinalState(ROOM)!.restaurant = { name: '초밥집' } as never;
+  store.getFinalState(ROOM)!.restaurant = { id: '', label: '초밥집' };
   const emitted: Array<{ ev: string; payload: unknown }> = [];
   const server = {
     to: () => ({
@@ -235,7 +235,7 @@ describe('S7 meeting-save-failed 의 이유와 재시도 가능 여부', () => {
 
   it('식당 이름이 비어 있으면 incomplete, retryable', async () => {
     ctx = await setupSave(204);
-    ctx.store.getFinalState(ctx.ROOM)!.restaurant = { name: '   ' } as never;
+    ctx.store.getFinalState(ctx.ROOM)!.restaurant = { id: '', label: '   ' };
     ctx.complete();
     await sleep(100);
     expect(ctx.failed()).toEqual([
@@ -280,61 +280,28 @@ describe('409 채택값 (R2-9, R2-13)', () => {
     return store;
   }
 
-  it('R2-9: 후보에 없는 저장 식당은 좌표를 넣지 않는다(lat:0,lng:0 아님)', async () => {
+  it('R2-9·#176: 409 저장값은 글자와 장소 참조만 채택하고 좌표를 넣지 않는다', async () => {
     const store = await setup('announcement');
     const ROOM = 'announcement:82';
     seedThree(store, ROOM, ['1', '2']);
     store.setStage(ROOM, 'restaurant');
     store.getFinalState(ROOM)!.restaurant = {
       id: 'r1',
-      name: '내가 고른 집',
-      lat: 37.5,
-      lng: 127,
+      label: '내가 고른 집',
+      ref: { placeId: 'r1', query: '초밥' },
     };
     spring.stored.set('82', '먼저 저장된 집');
     store
       .getEventEmitter()
       .emit('ready-state-completed', { roomId: ROOM, stage: 'restaurant' });
     await sleep(300);
-    const r = store.getFinalState(ROOM)!.restaurant as unknown as Record<
-      string,
-      unknown
-    >;
-    expect(r.name).toBe('먼저 저장된 집');
-    expect(r.place_name).toBe('먼저 저장된 집');
-    expect(r).not.toHaveProperty('lat');
-    expect(r).not.toHaveProperty('lng');
+    expect(store.getFinalState(ROOM)!.restaurant).toEqual({
+      id: '',
+      label: '먼저 저장된 집',
+    });
   });
 
-  it('R2-13: 같은 이름 후보가 여럿이면 표를 가장 많이 받은 후보를 채택', async () => {
-    const store = await setup('announcement');
-    const ROOM = 'announcement:83';
-    seedThree(store, ROOM, ['1', '2', '3']);
-    store.setStage(ROOM, 'restaurant');
-    const room = store.getRoom(ROOM)!;
-    room.restaurant = {
-      initialRestaurants: [
-        { id: 'a', name: '김밥천국', lat: 1, lng: 1 },
-        { id: 'b', name: '김밥천국', lat: 2, lng: 2 },
-        { id: 'c', name: '초밥집', lat: 3, lng: 3 },
-      ],
-      restaurantUserList: new Map([
-        ['1', 'b'],
-        ['2', 'b'],
-        ['3', 'a'],
-      ]),
-    };
-    store.getFinalState(ROOM)!.restaurant =
-      room.restaurant.initialRestaurants[2];
-    spring.stored.set('83', '김밥천국');
-    store
-      .getEventEmitter()
-      .emit('ready-state-completed', { roomId: ROOM, stage: 'restaurant' });
-    await sleep(300);
-    expect(store.getFinalState(ROOM)!.restaurant!.id).toBe('b');
-  });
-
-  it('R2-13: 초대 409 는 장소 후보를 통째로, 날짜는 방 형식, 시간은 고른 범위로 맞춘다', async () => {
+  it('R2-13: 초대 409 는 같은 카카오 id 의 장소 후보를 통째로, 날짜는 방 형식, 시간은 고른 범위로 맞춘다', async () => {
     const store = await setup('invitation');
     const INV = 'invitation:3';
     store.seedFromInvitation(INV, {
@@ -349,22 +316,14 @@ describe('409 채택값 (R2-9, R2-13)', () => {
     const room = store.getRoom(INV)!;
     const yeoksam = {
       id: 'y',
-      placeName: '역삼역',
-      lat: 37.5,
-      lng: 127.03,
-      address: '서울 강남구 역삼동',
+      label: '역삼',
+      ref: { placeId: '22', query: '역삼' },
     };
     room.location = {
       candidates: new Map([
         [
           'g',
-          {
-            id: 'g',
-            placeName: '강남역',
-            lat: 1,
-            lng: 1,
-            address: '서울 강남구',
-          },
+          { id: 'g', label: '강남역', ref: { placeId: '11', query: '강남역' } },
         ],
         ['y', yeoksam],
       ]),
@@ -381,12 +340,13 @@ describe('409 채택값 (R2-9, R2-13)', () => {
       date: '2026-12-01',
       time: '13:00–15:00',
       location: room.location.candidates.get('g'),
-      restaurant: { name: '초밥집', place_name: '초밥집' },
+      restaurant: { id: '', label: '초밥집' },
     });
     spring.invitationStored.set('3', {
       meetingAt: '2026-12-02T05:00:00Z', // KST 12월 2일 14:00
-      location: '역삼역',
+      location: '역삼',
       restaurant: '초밥집',
+      locationRef: { placeId: '22', query: '역삼' },
     });
     store
       .getEventEmitter()

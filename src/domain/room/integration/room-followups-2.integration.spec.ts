@@ -195,7 +195,7 @@ describe('복원 불확실 중 키도 못 읽을 때 (FU-4, FU-5, FU-6, FU-7)', 
 });
 
 describe('FU-8 장소 이름 검사', () => {
-  it('공백뿐이거나 255자 넘는 후보는 받지 않고, 앞뒤 공백은 지운다', () => {
+  it('공백뿐이거나 100자 넘는 검색어는 받지 않고, 앞뒤 공백은 지운다', () => {
     const store = new RoomStoreService(quiet as never, serverService);
     const svc = new LocationService(store);
     const ROOM = 'announcement:400';
@@ -209,22 +209,22 @@ describe('FU-8 장소 이름 검사', () => {
       id: 's',
       emit: (ev: string, payload: unknown) => out.push({ ev, payload }),
     } as unknown as Socket;
-    const add = (placeName: string) =>
+    const add = (query: string) =>
       h.handleAddLocationCandidate(
         client,
-        { placeName, lat: 37, lng: 127, address: 'a' },
+        { ref: { placeId: '9', query } },
         ROOM,
         { userId: '1', username: '1' } as never,
       );
     add('   ');
-    add('가'.repeat(256));
+    add('가'.repeat(101));
     expect(out.map((o) => (o.payload as { reason: string }).reason)).toEqual([
       'invalid',
       'invalid',
     ]);
     expect(sent).toHaveLength(0);
     add('  강남역  ');
-    expect(svc.getCandidates(ROOM).map((c) => c.placeName)).toEqual(['강남역']);
+    expect(svc.getCandidates(ROOM).map((c) => c.label)).toEqual(['강남역']);
   });
 });
 
@@ -250,7 +250,7 @@ describe('완료 저장 앞뒤 (FU-8 persist, FU-9, FU-16, R-2)', () => {
     const ROOM = 'announcement:500';
     seed(store, ROOM, ['1']);
     store.setStage(ROOM, 'restaurant');
-    store.getFinalState(ROOM)!.restaurant = { name: '   ' } as never;
+    store.getFinalState(ROOM)!.restaurant = { id: '', label: '   ' };
     store
       .getEventEmitter()
       .emit('ready-state-completed', { roomId: ROOM, stage: 'restaurant' });
@@ -283,8 +283,8 @@ describe('완료 저장 앞뒤 (FU-8 persist, FU-9, FU-16, R-2)', () => {
     Object.assign(store.getFinalState(INV)!, {
       date: '2026-12-01',
       time: '13:00–14:00',
-      location: { id: 'g', placeName: '강남역', lat: 1, lng: 1, address: 'x' },
-      restaurant: { name: '초밥집', place_name: '초밥집' },
+      location: { id: 'g', label: '강남역', ref: { query: '강남역' } },
+      restaurant: { id: '', label: '초밥집' },
     });
     spring.invitationStored.set('3', {
       meetingAt: '2026-12-02T13:00:00+09:00',
@@ -307,8 +307,8 @@ describe('완료 저장 앞뒤 (FU-8 persist, FU-9, FU-16, R-2)', () => {
     const room = store.getRoom(ROOM)!;
     room.location = {
       candidates: new Map([
-        ['a', { id: 'a', placeName: 'A', lat: 1, lng: 1, address: 'A' }],
-        ['b', { id: 'b', placeName: 'B', lat: 2, lng: 2, address: 'B' }],
+        ['a', { id: 'a', label: 'A', ref: { placeId: '1', query: 'A' } }],
+        ['b', { id: 'b', label: 'B', ref: { placeId: '2', query: 'B' } }],
       ]),
       votes: new Map([
         ['a', new Set(['1'])],

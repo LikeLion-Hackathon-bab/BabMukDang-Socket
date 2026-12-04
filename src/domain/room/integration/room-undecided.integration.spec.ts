@@ -291,8 +291,14 @@ describe('장소 투표 초기 상태의 votes', () => {
     store.setStage(ROOM, 'location-vote');
     store.getRoom(ROOM)!.location = {
       candidates: new Map([
-        ['c1', { id: 'c1', placeName: '합정' } as never],
-        ['c2', { id: 'c2', placeName: '망원' } as never],
+        [
+          'c1',
+          { id: 'c1', label: '합정', ref: { placeId: '1', query: '합정' } },
+        ],
+        [
+          'c2',
+          { id: 'c2', label: '망원', ref: { placeId: '2', query: '망원' } },
+        ],
       ]),
       votes: new Map([
         ['c1', new Set(['1', '2'])],
@@ -335,10 +341,7 @@ describe('재리뷰 N1·N2', () => {
     // 후보를 넣고 다시 모두 준비하면 투표 단계로 간다
     loc.addCandidate({
       roomId: ROOM,
-      placeName: '합정',
-      lat: 1,
-      lng: 2,
-      address: '합정',
+      ref: { placeId: '1', query: '합정' },
       userId: '1',
     });
     store.updateParticipantReadyState(ROOM, '1', true);
@@ -359,10 +362,7 @@ describe('재리뷰 N1·N2', () => {
     ])
       loc.addCandidate({
         roomId: ROOM,
-        placeName: name,
-        lat: 1,
-        lng: 1,
-        address: name,
+        ref: { placeId: String(name.charCodeAt(0)), query: name },
         userId: user,
       });
     store.setStage(ROOM, 'location-vote');
@@ -374,7 +374,7 @@ describe('재리뷰 N1·N2', () => {
     ['1', '2', '3'].forEach((u) =>
       store.updateParticipantReadyState(ROOM, u, true),
     );
-    expect(store.getFinalState(ROOM)!.location?.placeName).toBe('A');
+    expect(store.getFinalState(ROOM)!.location?.label).toBe('A');
     store.leaveRoom(ROOM, '3', false);
     expect(store.getFinalState(ROOM)!.location).toBeUndefined();
     await sleep(READY_COUNTDOWN_MS + 300);

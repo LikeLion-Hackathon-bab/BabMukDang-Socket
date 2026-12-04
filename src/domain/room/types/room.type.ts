@@ -12,7 +12,7 @@ import {
   LocationStore,
 } from 'src/domain/location/types/location.type';
 import {
-  Restaurant,
+  FinalRestaurant,
   RestaurantStore,
 } from 'src/domain/restaurant/types/restaurant.type';
 import { DateStore } from 'src/domain/date/types/date.type';
@@ -26,7 +26,7 @@ export interface FinalState {
   location: LocationCandidate | undefined;
   excludeMenu: MenuRecommendation[] | undefined;
   menu: MenuRecommendation | undefined;
-  restaurant: Restaurant | undefined;
+  restaurant: FinalRestaurant | undefined;
   time: string;
   date: string;
 }

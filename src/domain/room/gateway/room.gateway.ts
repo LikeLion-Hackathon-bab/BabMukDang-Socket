@@ -19,14 +19,12 @@ import {
   INVITATION_ROOM_ID,
   RoomClosedError,
   ServerService,
-  restaurantPlaceOf,
 } from '../services/server.service';
 import {
   fromOffsetDateTime,
   toKstOffsetDateTime,
 } from '../services/meeting-time';
-import type { Restaurant } from 'src/domain/restaurant/types/restaurant.type';
-import type { LocationCandidate } from 'src/domain/location/types/location.type';
+import { isSamePlaceRef, parsePlaceRef } from 'src/domain/common/place-ref';
 import {
   checkStageOutcome,
   clearUndecidedFinal,
@@ -63,6 +61,7 @@ export const STAGE_OF_EVENT: Record<string, string> = {
   'exclude-menu': 'exclude-menu',
   'pick-menu': 'menu',
   'pick-restaurant': 'restaurant',
+  'name-restaurant': 'restaurant',
 };
 
 /** extend-stage 를 못 받았을 때 안내 */
@@ -827,65 +826,41 @@ export class RoomHandlers {
 
   /**
    * Spring 이 이미 다른 값으로 확정했다고 하면(409 data) 그 값을 방 확정값으로 맞춘다.
-   * 같은 이름의 후보가 있으면 그 후보를 통째로 쓴다(리뷰 S6). 같은 이름이 여럿이면 표를 가장 많이
-   * 받은 후보를 쓴다(재리뷰 R2-13). 후보에 없으면 id·주소를 비우고 좌표는 넣지 않는다(재리뷰 R2-9:
-   * 전에는 lat:0,lng:0 이라 지도가 바다를 가리켰다).
+   * 저장된 장소 참조가 있으면 그 참조를 쓰고, 옛 값이라 글자만 있으면 글자만 둔다(#176).
+   * 같은 카카오 id 면 바꾸지 않는다.
    */
   private adoptRestaurant(
-    roomId: string,
     final: FinalState,
-    name: string,
+    label: string,
+    rawRef: unknown,
   ): boolean {
+    const ref = parsePlaceRef(rawRef);
     const current = final.restaurant;
-    if (current?.name === name) return false;
-    const store = this.roomService.getRoom(roomId)?.restaurant;
-    const same = (store?.initialRestaurants ?? []).filter(
-      (r) => r.name === name,
-    );
-    const votes = (id: string) =>
-      Array.from(store?.restaurantUserList.values() ?? []).filter(
-        (v) => v === id,
-      ).length;
-    const known = same.reduce<Restaurant | undefined>(
-      (best, r) => (!best || votes(r.id) > votes(best.id) ? r : best),
-      undefined,
-    );
-    final.restaurant = {
-      ...(known ?? { id: '' }),
-      name,
-      place_name: name, // 화면은 place_name 으로 표시한다
-    } as unknown as Restaurant;
+    if (current?.label === label && current.ref?.placeId === ref?.placeId)
+      return false;
+    final.restaurant = { id: ref?.placeId ?? '', label, ...(ref && { ref }) };
     return true;
   }
 
-  /** 초대 409: 저장된 장소 이름의 후보가 있으면 통째로 쓰고, 없으면 옛 좌표·주소를 남기지 않는다(재리뷰 R2-13) */
+  /** 초대 409: 저장된 장소. 같은 카카오 id 의 후보가 있으면 그 후보를 통째로 쓴다(리뷰 S6) */
   private adoptLocation(
     roomId: string,
     final: FinalState,
-    placeName: string,
+    label: string,
+    rawRef: unknown,
   ): boolean {
-    if (final.location?.placeName === placeName) return false;
+    const ref = parsePlaceRef(rawRef);
+    const current = final.location;
+    if (current?.label === label && current.ref.placeId === ref?.placeId)
+      return false;
     const store = this.roomService.getRoom(roomId)?.location;
-    const same = Array.from(store?.candidates.values() ?? []).filter(
-      (c) => c.placeName === placeName,
-    );
-    const known = same.reduce<LocationCandidate | undefined>(
-      (best, c) =>
-        !best ||
-        (store?.votes.get(c.id)?.size ?? 0) >
-          (store?.votes.get(best.id)?.size ?? 0)
-          ? c
-          : best,
-      undefined,
-    );
-    // 화면 태그는 address 를 보여 준다. 후보에 없으면 이름을 주소 칸에도 넣는다
-    final.location =
-      known ??
-      ({
-        id: '',
-        placeName,
-        address: placeName,
-      } as unknown as LocationCandidate);
+    const known = ref
+      ? Array.from(store?.candidates.values() ?? []).find((c) =>
+          isSamePlaceRef(c.ref, ref),
+        )
+      : undefined;
+    // 참조가 없는 옛 값은 글자만 둔다. 화면은 글자를 보이고 지도는 그리지 않는다
+    final.location = known ?? { id: '', label, ref: ref ?? { query: label } };
     return true;
   }
 
@@ -920,7 +895,7 @@ export class RoomHandlers {
 
   private async persistAnnouncementResult(server: Server, roomId: string) {
     const final = this.roomService.getFinalState(roomId);
-    const restaurant = validName(final?.restaurant?.name);
+    const restaurant = validName(final?.restaurant?.label);
     if (!final || !restaurant)
       throw new MeetingSaveError(
         'incomplete',
@@ -931,7 +906,7 @@ export class RoomHandlers {
     const stored = await this.serverService.saveConfirmedRestaurant(
       roomId.slice('announcement:'.length),
       restaurant,
-      restaurantPlaceOf(final.restaurant),
+      final.restaurant?.ref,
     );
     // 기다리는 동안 해산·재시드됐으면 옛 값(409 채택값 포함)을 새 방에 방송하지 않는다(재리뷰 R2-1)
     if (this.roomService.getRoom(roomId) !== room) return;
@@ -940,7 +915,7 @@ export class RoomHandlers {
     final.restaurant = sent;
     if (
       stored?.restaurant &&
-      this.adoptRestaurant(roomId, final, stored.restaurant)
+      this.adoptRestaurant(final, stored.restaurant, stored.restaurantRef)
     ) {
       this.logger.log(
         `Room ${roomId} adopted stored restaurant from Spring (409)`,
@@ -963,8 +938,8 @@ export class RoomHandlers {
     const final = this.roomService.getFinalState(roomId);
     const meetingAt = toKstOffsetDateTime(final?.date, final?.time);
     // Spring 은 1–255자만 받는다(400 → 방 닫힘). 보내기 전에 걸러 incomplete 로 다시 고르게 한다(FU-8)
-    const location = validName(final?.location?.placeName);
-    const restaurant = validName(final?.restaurant?.name);
+    const location = validName(final?.location?.label);
+    const restaurant = validName(final?.restaurant?.label);
     if (!final || !meetingAt || !location || !restaurant)
       throw new MeetingSaveError(
         'incomplete',
@@ -977,12 +952,12 @@ export class RoomHandlers {
       location: final.location,
       restaurant: final.restaurant,
     });
-    const restaurantPlace = restaurantPlaceOf(final.restaurant);
     const stored = await this.serverService.saveInvitationResult(id, {
       meetingAt,
       location,
       restaurant,
-      ...(restaurantPlace && { restaurantPlace }),
+      ...(final.location?.ref && { locationRef: final.location.ref }),
+      ...(final.restaurant?.ref && { restaurantRef: final.restaurant.ref }),
     });
     if (this.roomService.getRoom(roomId) !== room) return;
     // 보낸 값으로 고정한다(S1)
@@ -1003,9 +978,16 @@ export class RoomHandlers {
     }
     if (stored.restaurant)
       changed =
-        this.adoptRestaurant(roomId, final, stored.restaurant) || changed;
+        this.adoptRestaurant(final, stored.restaurant, stored.restaurantRef) ||
+        changed;
     if (stored.location)
-      changed = this.adoptLocation(roomId, final, stored.location) || changed;
+      changed =
+        this.adoptLocation(
+          roomId,
+          final,
+          stored.location,
+          stored.locationRef,
+        ) || changed;
     if (
       stored.meetingAt &&
       Date.parse(stored.meetingAt) !== Date.parse(meetingAt)

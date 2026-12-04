@@ -63,10 +63,8 @@ function roomAtRestaurant(store: RoomStoreService, roomId: string) {
   const room = store.getRoom(roomId)!;
   const place = {
     id: 'c1',
-    placeName: '합정역',
-    lat: 1,
-    lng: 2,
-    address: '합정',
+    label: '합정역',
+    ref: { placeId: '1', query: '합정역' },
   };
   room.location = {
     candidates: new Map([['c1', place]]),
@@ -86,13 +84,13 @@ function roomAtRestaurant(store: RoomStoreService, roomId: string) {
     selectionDeadline: undefined,
   };
   room.restaurant = {
-    initialRestaurants: [{ id: 'r1', name: '찌개집' }] as never,
+    candidateIds: ['r1'],
     restaurantUserList: new Map([['1', 'r1']]),
   };
   room.final.location = place;
   room.final.excludeMenu = [{ code: '09', label: '회' }] as never;
   room.final.menu = { code: '01', label: '김치찌개' };
-  room.final.restaurant = { id: 'r1', name: '찌개집' } as never;
+  room.final.restaurant = { id: 'r1', label: '찌개집' };
   store.setStage(roomId, 'restaurant');
   store.startStageClock(roomId);
   return room;
