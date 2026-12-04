@@ -326,7 +326,10 @@ describe('단계 마감 타이머', () => {
     const before = store.getStageTimer(ROOM).deadlineAt!;
     expect(store.extendStage(ROOM, '1')).toBe('ok');
     expect(store.extendStage(ROOM, '2')).toBe('just-extended');
+    expect(store.extendStage(ROOM, '1')).toBe('just-extended-self');
     expect(store.getStageTimer(ROOM).deadlineAt).toBe(before + 500);
+    expect(store.getStageTimer(ROOM).extendedByUser).toEqual({ '1': 1 });
+    expect(store.getStageTimer(ROOM).extendPerUser).toBe(2);
     store.deleteRoom(ROOM);
   });
 
@@ -396,6 +399,43 @@ describe('단계 마감 타이머', () => {
     ready('2', false);
     ready('2');
     expect(store.getStageTimer(ROOM).deadlineAt).toBe(extended);
+    store.deleteRoom(ROOM);
+  });
+
+  it('남은 사람이 직접 늘렸으면 줄이지 않는다', () => {
+    const { store } = setup(180_000);
+    const ROOM = 'announcement:723';
+    seed(store, ROOM, ['1', '2', '3']);
+    toMenu(store, ROOM);
+    expect(store.extendStage(ROOM, '3')).toBe('ok');
+    const at = store.getStageTimer(ROOM).deadlineAt;
+    store.updateParticipantReadyState(ROOM, '1', true);
+    store.updateParticipantReadyState(ROOM, '2', true);
+    expect(store.shortenForLastOne(ROOM)).toBe(false);
+    expect(store.getStageTimer(ROOM).deadlineAt).toBe(at);
+    store.deleteRoom(ROOM);
+  });
+
+  it('줄인 마감에 맞춰 마감 이벤트가 한 번 울리고, 스냅샷에 횟수가 남는다', async () => {
+    const { store } = setup(180_000);
+    store.stageLastOneMs = 200;
+    store.stageExtendGapMs = 0;
+    const ROOM = 'announcement:724';
+    seed(store, ROOM, ['1', '2', '3']);
+    toMenu(store, ROOM);
+    expect(store.extendStage(ROOM, '1')).toBe('ok');
+    store.updateParticipantReadyState(ROOM, '1', true);
+    store.updateParticipantReadyState(ROOM, '2', true);
+    expect(store.shortenForLastOne(ROOM)).toBe(true);
+    const room = store.getRoom(ROOM)!;
+    const back = deserializeRoom(serializeRoom(room))!;
+    expect(back.shortened).toBe(true);
+    expect(back.extendCount).toBe(1);
+    expect(back.extendedByUser).toEqual({ '1': 1 });
+    const fired: unknown[] = [];
+    store.getEventEmitter().on('stage-deadline', (e) => fired.push(e));
+    await sleep(450);
+    expect(fired).toHaveLength(1);
     store.deleteRoom(ROOM);
   });
 

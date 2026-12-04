@@ -66,13 +66,20 @@ export const STAGE_OF_EVENT: Record<string, string> = {
 
 /** extend-stage 를 못 받았을 때 안내 */
 const EXTEND_FAIL_MESSAGE: Record<
-  'no-timer' | 'limit' | 'user-limit' | 'just-extended' | 'locked' | 'expired',
+  | 'no-timer'
+  | 'limit'
+  | 'user-limit'
+  | 'just-extended'
+  | 'just-extended-self'
+  | 'locked'
+  | 'expired',
   string
 > = {
   'no-timer': '지금 단계는 시간 제한이 없어요.',
   limit: '이번 단계 연장은 다 썼어요.',
   'user-limit': '이번 단계에서 늘릴 수 있는 횟수를 다 썼어요.',
   'just-extended': '방금 다른 친구가 시간을 늘렸어요.',
+  'just-extended-self': '방금 시간을 늘렸어요. 잠시 뒤 다시 눌러 주세요.',
   locked: '모두 준비해서 지금은 늘릴 수 없어요.',
   expired: '시간이 이미 끝났어요.',
 };
@@ -270,6 +277,8 @@ export class RoomHandlers {
       extendMs: t.extendMs,
       extendsLeft: t.extendsLeft,
       extendMax: t.extendMax,
+      extendPerUser: t.extendPerUser,
+      extendedByUser: t.extendedByUser,
       durationMs: t.durationMs,
     };
   }

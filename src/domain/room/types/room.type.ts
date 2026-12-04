@@ -64,6 +64,8 @@ export interface RoomStore {
   extendedByUser?: Record<string, number>;
   /** 지금 단계에서 마지막으로 연장한 시각(epoch ms). 동시에 누른 연장을 한 번으로 묶는다 */
   lastExtendAt?: number;
+  /** 지금 단계에서 마지막으로 연장한 사람 */
+  lastExtendBy?: string;
   /** 지금 단계에서 '한 명만 남음'으로 남은 시간을 이미 줄였는지 */
   shortened?: boolean;
   /** 재조율(앞 단계로 돌아가기)을 쓴 횟수 */
