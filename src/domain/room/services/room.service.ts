@@ -753,6 +753,8 @@ export class RoomStoreService
     room.menu = undefined;
     room.final.menu = undefined;
     room.menuRerolls = (room.menuRerolls ?? 0) + 1;
+    // 새 메뉴판이면 다시 고르기를 새로 한 번 준다(#187)
+    if (room.stageRetries) delete room.stageRetries.menu;
     for (const p of room.participants.values()) p.ready = false;
     this.bump(room);
     this.logger.log(`Room ${roomId} rerolled menu (${room.menuRerolls})`);

@@ -299,6 +299,20 @@ describe('#187 다시 고르기 한 번 뒤 자동 결정', () => {
     }
   });
 
+  it('메뉴를 다시 추천받으면 메뉴 다시 고르기를 새로 한 번 준다', async () => {
+    const t = setup('announcement', 'menu', 9);
+    menuTie(t.room);
+    await t.complete();
+    expect(t.room.stageRetries).toEqual({ menu: 1 });
+    expect(t.store.rerollMenu(t.roomId)).toBe('ok');
+    expect(t.room.stageRetries?.menu).toBeUndefined();
+    // 새 메뉴판에서 또 동점이면 자동으로 정하지 않고 한 번 더 고르게 한다
+    menuTie(t.room);
+    await t.complete();
+    expect(t.store.getStage(t.roomId)).toBe('menu');
+    expect(t.changes()[1]).toMatchObject({ stage: 'menu', reason: 'tie' });
+  });
+
   it('앞 단계로 돌아가면(재조율) 그 단계부터 다시 고르기를 새로 한 번 준다', async () => {
     const t = setup('invitation', 'menu', 6);
     menuTie(t.room);
