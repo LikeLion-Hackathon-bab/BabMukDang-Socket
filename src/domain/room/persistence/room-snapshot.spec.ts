@@ -228,6 +228,23 @@ describe('방 상태 스냅샷', () => {
     await a.onModuleDestroy();
   });
 
+  it('옛 판(v1) 스냅샷은 지우고, 더 새 판(되돌린 배포) 스냅샷은 남긴다', async () => {
+    const snap = new MemoryRoomSnapshotStore();
+    snap.data.set('announcement:37', JSON.stringify({ v: 1, room: {} }));
+    const newer = JSON.stringify({
+      v: 99,
+      room: { roomId: 'announcement:38' },
+    });
+    snap.data.set('announcement:38', newer);
+    const b = makeStore(snap);
+    await b.onApplicationBootstrap();
+    await flush();
+    expect(snap.data.has('announcement:37')).toBe(false);
+    expect(snap.data.get('announcement:38')).toBe(newer);
+    expect(b.getRoom('announcement:38')).toBeUndefined();
+    await b.onModuleDestroy();
+  });
+
   it('S8: 스냅샷 저장이 실패하면 다음 변경이 없어도 다시 쓴다', async () => {
     const snap = new MemoryRoomSnapshotStore();
     const a = makeStore(snap);
