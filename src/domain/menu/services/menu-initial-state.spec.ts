@@ -71,4 +71,41 @@ describe('MenuService request-initial-state', () => {
     ]);
     expect(menus.every((m) => m.fitsPlace)).toBe(true); // 해물·생선으로 6개를 채움
   });
+
+  it('참여자 중 알레르기를 등록한 사람이 있을 때만 allergyFiltered 를 싣는다(누군지는 안 보냄)', async () => {
+    const quiet = { log: () => {}, error: () => {}, warn: () => {} };
+    const run = async (allergies: string[]) => {
+      const store = new RoomStoreService(quiet as never, {} as never);
+      const roomId = 'announcement:10';
+      store.ensureRoom(roomId);
+      store.addParticipant(roomId, 'u1', '김민지');
+      store.addParticipant(roomId, 'u2', '박서준');
+      const room = store.getRoom(roomId)!;
+      room.tastes = new Map();
+      room.tastes.set('u2', {
+        likes: ['90010001'],
+        dislikes: [],
+        allergies,
+        customAllergies: [],
+        customLikes: [],
+        customDislikes: [],
+      });
+      store.setStage(roomId, 'menu');
+      const service = new MenuService(store);
+      jest.spyOn(service, 'getMenuRecommendation').mockResolvedValue([]);
+      const sent: Array<{ initialState: Record<string, unknown> }> = [];
+      store
+        .getEventEmitter()
+        .on('initial-state-response', (p: never) => sent.push(p));
+      store
+        .getEventEmitter()
+        .emit('request-initial-state', { roomId, stage: 'menu' });
+      await new Promise((r) => setTimeout(r, 50));
+      return sent[0].initialState;
+    };
+    const withAllergy = await run(['90020002']);
+    expect(withAllergy.allergyFiltered).toBe(true);
+    expect(JSON.stringify(withAllergy)).not.toContain('u2');
+    expect((await run([])).allergyFiltered).toBe(false);
+  });
 });
