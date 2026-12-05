@@ -14,7 +14,7 @@ import {
  * 단계 마감 타이머·연장·단계 번호(E2E-14-E04·E05, TC-D072, E2E-16-E01)
  * - 마감은 서버 시각으로 정한다. 마감되면 낸 표로 넘어가고 안 낸 사람은 기권한다
  * - 표가 없거나 동점이면 같은 단계를 새 마감으로 다시 한다
- * - 저장 직전 단계(식당)는 마감돼도 자동 확정하지 않는다
+ * - 저장 직전 단계(식당)는 마감되면 한 번 유예하고, 유예 뒤 절반 이상 준비했으면 준비한 사람 기준으로 정한다(C-02)
  * - 아무도 없으면 멈추고, 누가 들어오면 다시 건다
  * - 마감 시각이 지난 표, 이전 단계 번호로 보낸 표·준비는 받지 않는다
  */
@@ -35,6 +35,7 @@ function setup(timerMs = 300) {
   const store = new RoomStoreService(quiet as never, serverService);
   store.stageTimerMs = timerMs;
   store.stageExtendMs = 500;
+  store.lastStageGraceMs = 300;
   new MenuService(store);
   const sent: Sent[] = [];
   const server = {
@@ -173,7 +174,7 @@ describe('단계 마감 타이머', () => {
     store.deleteRoom(ROOM);
   });
 
-  it('저장 직전 단계(식당)는 마감돼도 자동으로 확정하지 않는다', async () => {
+  it('저장 직전 단계(식당)는 마감되면 한 번 유예하고, 고른 식당이 없으면 확정하지 않는다', async () => {
     const { store, sent } = setup();
     const save = jest.spyOn(serverService, 'saveConfirmedRestaurant');
     const ROOM = 'announcement:705';
@@ -182,13 +183,78 @@ describe('단계 마감 타이머', () => {
     store.setStage(ROOM, 'restaurant');
     store.startStageClock(ROOM);
     await sleep(450);
+    const grace = sent.find((s) => s.ev === 'stage-timer' && s.payload.graced);
+    expect(grace?.payload.message).toContain(
+      '준비한 사람 기준으로 식당을 정해요',
+    );
+    expect(store.getStageTimer(ROOM).deadlineAt).not.toBeNull();
+    await sleep(400);
     expect(save).not.toHaveBeenCalled();
     expect(store.getStage(ROOM)).toBe('restaurant');
     expect(store.getStageTimer(ROOM).deadlineAt).toBeNull();
     const notice = sent.find(
       (s) => s.ev === 'stage-timer' && s.payload.expired,
     );
-    expect(notice?.payload.message).toContain('모두 준비해야');
+    expect(notice?.payload.message).toContain('식당을 골라 준비해야');
+    store.deleteRoom(ROOM);
+  });
+
+  it('유예 뒤 절반 이상 준비했으면 준비한 사람 표로 식당을 정해 저장한다(C-02)', async () => {
+    const { store, sent } = setup();
+    const save = jest
+      .spyOn(serverService, 'saveConfirmedRestaurant')
+      .mockResolvedValue(undefined);
+    const ROOM = 'announcement:708';
+    seed(store, ROOM, ['1', '2']);
+    store.noteConnected(ROOM);
+    store.setStage(ROOM, 'restaurant');
+    const room = store.getRoom(ROOM)!;
+    room.final.menu = { code: '01', label: '김치찌개' };
+    // 1:1 동점. 준비한 1번이 고른 A 로 정한다(준비 안 한 2번이 모두를 막지 않는다)
+    room.restaurant = {
+      candidateIds: ['A', 'B'],
+      restaurantUserList: new Map([
+        ['1', 'A'],
+        ['2', 'B'],
+      ]),
+    };
+    store.startStageClock(ROOM);
+    store.updateParticipantReadyState(ROOM, '1', true);
+    await sleep(900);
+    expect(save).toHaveBeenCalledWith(
+      '708',
+      '김치찌개 식당',
+      expect.anything(),
+    );
+    expect(store.getStage(ROOM)).toBe('finish');
+    const changed = sent.find(
+      (s) => s.ev === 'stage-changed' && s.payload.stage === 'finish',
+    );
+    expect(changed?.payload.message).toContain('준비한 사람 기준으로');
+    expect(changed?.payload.decidedStage).toBe('restaurant');
+    store.deleteRoom(ROOM);
+  });
+
+  it('유예 뒤에도 준비한 사람이 절반이 안 되면 정하지 않는다', async () => {
+    const { store, sent } = setup();
+    const save = jest.spyOn(serverService, 'saveConfirmedRestaurant');
+    const ROOM = 'announcement:709';
+    seed(store, ROOM, ['1', '2', '3']);
+    store.noteConnected(ROOM);
+    store.setStage(ROOM, 'restaurant');
+    store.getRoom(ROOM)!.restaurant = {
+      candidateIds: ['A'],
+      restaurantUserList: new Map([['1', 'A']]),
+    };
+    store.startStageClock(ROOM);
+    store.updateParticipantReadyState(ROOM, '1', true);
+    await sleep(900);
+    expect(save).not.toHaveBeenCalled();
+    expect(store.getStage(ROOM)).toBe('restaurant');
+    const notice = sent.find(
+      (s) => s.ev === 'stage-timer' && s.payload.expired,
+    );
+    expect(notice?.payload.message).toContain('절반 이상 준비해야');
     store.deleteRoom(ROOM);
   });
 
@@ -218,7 +284,8 @@ describe('단계 마감 타이머', () => {
     store.noteConnected(ROOM);
     store.setStage(ROOM, 'restaurant');
     store.startStageClock(ROOM);
-    await sleep(450);
+    // 마감 → 유예 → 유예 끝
+    await sleep(850);
     const notices = () =>
       sent.filter((s) => s.ev === 'stage-timer' && s.payload.expired).length;
     expect(notices()).toBe(1);
