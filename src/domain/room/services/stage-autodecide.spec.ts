@@ -234,6 +234,13 @@ describe('#187 다시 고르기 한 번 뒤 자동 결정', () => {
     pick();
     await t.complete();
     expect(t.store.getStage(t.roomId)).toBe('date');
+    // 날짜로 돌아가는 다시 고르기는 자동 결정을 약속하지 않는다
+    expect(t.changes()[0]).toMatchObject({
+      stage: 'date',
+      reason: 'no-common-time',
+    });
+    expect(t.changes()[0].autoDecideNext).toBeUndefined();
+    expect(t.changes()[0].message).not.toContain(AUTO_DECIDE_NEXT_HINT);
     // 날짜는 다시 정해졌다고 보고 시간으로 돌아온다
     t.store.setStage(t.roomId, 'time');
     pick();

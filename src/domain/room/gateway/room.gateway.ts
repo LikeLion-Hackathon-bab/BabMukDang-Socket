@@ -878,7 +878,9 @@ export class RoomHandlers {
   ) {
     const room = this.roomService.getRoom(roomId);
     if (!room) return;
+    // 같은 단계를 다시 고를 때만 다음에 자동으로 정한다. 시간→날짜로 돌아가면 약속하지 않는다
     const autoNext =
+      retry.retryStage === stage &&
       canAutoDecide(stage) &&
       (room.stageRetries?.[stage] ?? 0) >= STAGE_RETRY_LIMIT;
     if (retry.retryStage === stage) {
