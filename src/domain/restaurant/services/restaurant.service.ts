@@ -607,14 +607,15 @@ export function finalRestaurantOf(
   name?: string,
 ): FinalRestaurant {
   const location = room.final.location;
+  const menu = room.final.menu?.label?.trim() ?? '';
+  // 이름을 비워 두면 '{메뉴} 식당'. 약속 장소 식당이어도 장소 검색어('식당' 등)를 쓰지 않는다(#188)
   if (pinned && location)
     return {
       id,
-      label: name || location.label,
+      label: name || (menu ? `${menu} 식당` : location.label),
       ref: location.ref,
       pinned: true,
     };
-  const menu = room.final.menu?.label?.trim() ?? '';
   return {
     id,
     label: name || (menu ? `${menu} 식당` : '식당'),
