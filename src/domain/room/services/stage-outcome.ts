@@ -24,14 +24,22 @@ export const STAGE_RETRY_MESSAGES: Record<StageRetryReason, string> = {
   'no-common-time': '모두가 가능한 시간대가 없어요. 날짜를 다시 정할게요.',
 };
 
+/** 정한 날짜에 남은 시간이 없을 때(오늘 밤 늦게·지난 날) */
+export const NO_TIME_LEFT_MESSAGE =
+  '정한 날짜에는 이제 고를 수 있는 시간이 없어요. 날짜를 다시 정할게요.';
+
 /** 최다 득표가 1표 이상이고 둘 이상 후보가 같으면 동점 */
 export function isTie(counts: number[]): boolean {
   const max = Math.max(0, ...counts);
   return max > 0 && counts.filter((c) => c === max).length >= 2;
 }
 
-function retry(reason: StageRetryReason, retryStage: string): StageRetry {
-  return { reason, retryStage, message: STAGE_RETRY_MESSAGES[reason] };
+function retry(
+  reason: StageRetryReason,
+  retryStage: string,
+  message = STAGE_RETRY_MESSAGES[reason],
+): StageRetry {
+  return { reason, retryStage, message };
 }
 
 /** 투표로 정하는 단계와 그 확정값 이름 */
@@ -85,6 +93,7 @@ function voteCounts(room: RoomStore, stage: string): number[] | undefined {
 export function checkStageOutcome(
   room: RoomStore | undefined,
   stage: string,
+  nowMs: number = Date.now(),
 ): StageRetry | undefined {
   if (!room) return undefined;
   switch (stage) {
@@ -96,6 +105,9 @@ export function checkStageOutcome(
         : retry('no-votes', 'date');
     case 'time':
       if (room.final.time) return undefined;
+      // 정한 날짜에 남은 시간이 없으면 시간을 다시 골라도 정할 수 없다. 날짜로 돌아간다
+      if (!pickTime(room, nowMs))
+        return retry('no-common-time', 'date', NO_TIME_LEFT_MESSAGE);
       // 아무도 고르지 않았으면 날짜로 돌아가지 않고 시간을 다시 고른다
       return hasPicks(room.time?.pickedByUser)
         ? retry('no-common-time', 'date')
@@ -286,7 +298,8 @@ const MEAL_SLOTS: [number, number][] = [
   [18 * 60, 19 * 60],
 ];
 
-function decideTime(room: RoomStore, nowMs: number): AutoDecision | undefined {
+/** 시간을 정한다면 무엇으로 정할지 본다(방은 바꾸지 않는다). 정한 날짜에 남은 시간이 없으면 undefined */
+function pickTime(room: RoomStore, nowMs: number): AutoDecision | undefined {
   const cutoff = pastCutoffMinutes(room.final.date, nowMs);
   // 지금 다음 칸부터 고를 수 있다
   const open = (start: number) => start > cutoff;
@@ -308,7 +321,6 @@ function decideTime(room: RoomStore, nowMs: number): AutoDecision | undefined {
     let last = first;
     while (last + 1 < cover.length && cover[last + 1] === max) last++;
     const label = `${hhmm(first * SLOT)}–${hhmm((last + 1) * SLOT)}`;
-    room.final.time = label;
     return {
       decidedBy: 'most-available',
       label,
@@ -323,12 +335,40 @@ function decideTime(room: RoomStore, nowMs: number): AutoDecision | undefined {
   }
   if (!slot) return undefined;
   const label = `${hhmm(slot[0])}–${hhmm(slot[1])}`;
-  room.final.time = label;
   return {
     decidedBy: 'no-vote-default',
     label,
     message: `아무도 고르지 않아서 가까운 식사 시간(${label})으로 정했어요.`,
   };
+}
+
+function decideTime(room: RoomStore, nowMs: number): AutoDecision | undefined {
+  const decided = pickTime(room, nowMs);
+  if (decided) room.final.time = decided.label;
+  return decided;
+}
+
+/**
+ * 다음 마감에 자동으로 정할 수 있는지. 정할 수 없으면 '자동으로 정해요'를 약속하지 않는다.
+ * 날짜는 늘 정할 수 있다. 메뉴판이 비었거나 장소 후보가 없으면 정할 수 없다.
+ */
+export function canAutoDecideNow(
+  room: RoomStore,
+  stage: string,
+  nowMs: number = Date.now(),
+): boolean {
+  switch (stage) {
+    case 'date':
+      return true;
+    case 'time':
+      return !!pickTime(room, nowMs);
+    case 'location-vote':
+      return !!room.location?.candidates.size;
+    case 'menu':
+      return !!room.menu?.availableMenus.length;
+    default:
+      return false;
+  }
 }
 
 /**

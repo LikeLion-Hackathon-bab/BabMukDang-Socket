@@ -30,6 +30,7 @@ import {
   autoDecide,
   type AutoDecision,
   canAutoDecide,
+  canAutoDecideNow,
   STAGE_RETRY_LIMIT,
   AUTO_DECIDE_NEXT_HINT,
   clearUndecidedFinal,
@@ -882,7 +883,8 @@ export class RoomHandlers {
     const autoNext =
       retry.retryStage === stage &&
       canAutoDecide(stage) &&
-      (room.stageRetries?.[stage] ?? 0) >= STAGE_RETRY_LIMIT;
+      (room.stageRetries?.[stage] ?? 0) >= STAGE_RETRY_LIMIT &&
+      canAutoDecideNow(room, stage);
     if (retry.retryStage === stage) {
       // 같은 단계 재투표: 동점 첫 후보로 계산된 확정값을 남기지 않는다(후속 리뷰 FU-16)
       if (stage === 'date') room.final.date = '';

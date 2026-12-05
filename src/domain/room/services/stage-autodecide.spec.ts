@@ -4,7 +4,9 @@ import { RoomStoreService } from './room.service';
 import { InvitationStageMap } from 'src/domain/common/types/stage';
 import {
   AUTO_DECIDE_NEXT_HINT,
+  NO_TIME_LEFT_MESSAGE,
   autoDecide,
+  canAutoDecideNow,
   checkStageOutcome,
   seededIndex,
 } from './stage-outcome';
@@ -253,6 +255,50 @@ describe('#187 다시 고르기 한 번 뒤 자동 결정', () => {
     });
   });
 
+  it('메뉴판이 비어 있으면 정할 수 없으니 자동 결정을 약속하지 않는다', async () => {
+    const t = setup('announcement', 'menu', 7);
+    t.room.menu = {
+      availableMenus: [],
+      menuPerUserSelections: new Map(),
+      maxMenusPerUser: 1,
+    };
+    await t.complete();
+    await t.complete();
+    expect(t.store.getStage(t.roomId)).toBe('menu');
+    for (const sc of t.changes()) {
+      expect(sc).toMatchObject({ stage: 'menu', reason: 'no-votes' });
+      expect(sc.autoDecideNext).toBeUndefined();
+      expect(sc.message).not.toContain(AUTO_DECIDE_NEXT_HINT);
+    }
+  });
+
+  it('오늘 23시 넘어 시간을 못 정하면 시간을 되풀이하지 않고 날짜로 돌아간다', async () => {
+    // 2026-12-05 23:10 KST
+    const now = jest
+      .spyOn(Date, 'now')
+      .mockReturnValue(Date.parse('2026-12-05T14:10:00Z'));
+    try {
+      const t = setup('invitation', 'time', 8);
+      t.room.final.date = '26. 12. 05';
+      await t.complete();
+      expect(t.store.getStage(t.roomId)).toBe('date');
+      expect(t.changes()[0]).toMatchObject({
+        stage: 'date',
+        reason: 'no-common-time',
+        message: NO_TIME_LEFT_MESSAGE,
+      });
+      expect(t.changes()[0].autoDecideNext).toBeUndefined();
+      // 같은 날을 다시 골라 와도 시간에 머물지 않는다
+      t.store.setStage(t.roomId, 'time');
+      t.room.final.date = '26. 12. 05';
+      await t.complete();
+      expect(t.store.getStage(t.roomId)).toBe('date');
+      expect(t.changes()[1].autoDecideNext).toBeUndefined();
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it('앞 단계로 돌아가면(재조율) 그 단계부터 다시 고르기를 새로 한 번 준다', async () => {
     const t = setup('invitation', 'menu', 6);
     menuTie(t.room);
@@ -341,12 +387,37 @@ describe('#187 autoDecide 단위', () => {
     ).toBeUndefined();
   });
 
+  it('시간: 정한 날짜에 남은 시간이 없으면 날짜로 돌아가게 판정한다', () => {
+    const r = bare();
+    const late = Date.parse('2026-12-05T14:10:00Z');
+    r.final.date = '26. 12. 05';
+    expect(checkStageOutcome(r, 'time', late)).toEqual({
+      reason: 'no-common-time',
+      retryStage: 'date',
+      message: NO_TIME_LEFT_MESSAGE,
+    });
+    expect(canAutoDecideNow(r, 'time', late)).toBe(false);
+    // 지난 날짜도 같다
+    r.final.date = '26. 12. 04';
+    expect(checkStageOutcome(r, 'time', morning)?.retryStage).toBe('date');
+    // 23:30 칸을 고른 사람이 있으면 그 시간으로 정할 수 있다
+    r.final.date = '26. 12. 05';
+    r.time = { pickedByUser: new Map([['1', ['23:30–24:00']]]) };
+    expect(canAutoDecideNow(r, 'time', late)).toBe(true);
+    expect(checkStageOutcome(r, 'time', late)?.message).not.toBe(
+      NO_TIME_LEFT_MESSAGE,
+    );
+  });
+
   it('후보가 없으면 정하지 않는다', () => {
     const r = bare();
     expect(autoDecide(r, 'menu')).toBeUndefined();
     expect(autoDecide(r, 'location-vote')).toBeUndefined();
     expect(autoDecide(r, 'restaurant')).toBeUndefined();
     expect(autoDecide(r, 'location')).toBeUndefined();
+    expect(canAutoDecideNow(r, 'menu')).toBe(false);
+    expect(canAutoDecideNow(r, 'location-vote')).toBe(false);
+    expect(canAutoDecideNow(r, 'date')).toBe(true);
   });
 
   it('무투표 판정: 고른 것을 모두 지운 사람만 있으면 no-votes', () => {
