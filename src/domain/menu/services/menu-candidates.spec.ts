@@ -181,6 +181,30 @@ describe('메뉴 투표 후보: 식사 메뉴와 참여자 취향', () => {
     expect(out).toHaveLength(MENU_BALLOT_SIZE);
     expect(out.map((m) => m.label)).not.toContain('된장찌개');
   });
+  it('유제품 알레르기 참여자가 있으면 하이라이스·카레라이스·돈가스를 올리지 않는다', () => {
+    const dairy = [
+      { code: '01015019', label: '하이라이스' },
+      { code: '01015013', label: '카레라이스' },
+      { code: '10012003', label: '돈가스' },
+      { code: '04017001', label: '된장찌개' },
+    ];
+    const out = buildMenuBallot(dairy, [], MENU_BALLOT_SIZE, [
+      { allergies: ['90020002'] }, // 유제품
+      { likes: ['90010003'] },
+    ]).map((m) => m.code);
+    expect(out).not.toContain('01015019');
+    expect(out).not.toContain('01015013');
+    expect(out).not.toContain('10012003');
+    expect(out).toContain('04017001');
+    expect(out).toHaveLength(MENU_BALLOT_SIZE);
+    // 유제품 알레르기가 없으면 그대로 올린다
+    const none = buildMenuBallot(dairy, [], MENU_BALLOT_SIZE, [
+      { allergies: [] },
+    ]).map((m) => m.code);
+    expect(none).toEqual(
+      expect.arrayContaining(['01015019', '01015013', '10012003']),
+    );
+  });
   it('재료 정보가 없는 메뉴는 알레르기 등록자가 있는 방에 올리지 않는다(#97)', () => {
     const unknown = [
       { code: '99999901', label: '미확인 새우튀김' },
