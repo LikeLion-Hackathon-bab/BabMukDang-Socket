@@ -578,7 +578,7 @@ export class RoomStoreService
       room.participants.set(userId, participant);
     }
     this.bump(room);
-    this.logger.log(`User ${username || userId} added to room ${roomId}`);
+    this.logger.log(`User ${userId} added to room ${roomId}`);
   }
 
   /**
