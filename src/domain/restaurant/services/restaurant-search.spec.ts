@@ -185,6 +185,23 @@ describe('RestaurantService 검색', () => {
       });
     });
 
+    it("(#188) 이름을 비워 두면 장소 검색어 대신 '{메뉴} 식당', 적으면 그 이름", async () => {
+      const { store, svc, roomId } = setup();
+      pinPlace(store, roomId);
+      store.getFinalState(roomId)!.location!.label = '식당';
+      docs['초밥'] = [pinDoc];
+      await svc.loadView(roomId);
+      store.getRoom(roomId)!.restaurant!.restaurantUserList.set('1', '777');
+      expect(svc.calculateFinalRestaurant(roomId)).toEqual({
+        id: '777',
+        label: '초밥 식당',
+        ref: { placeId: '777', query: '스시' },
+        pinned: true,
+      });
+      expect(svc.nameRestaurant(roomId, '777', '역 앞 스시집')).toBe(true);
+      expect(svc.calculateFinalRestaurant(roomId)!.label).toBe('역 앞 스시집');
+    });
+
     it('주변 검색이 실패해도 그 식당은 고를 수 있고, 다음 요청 때 다시 찾아 뒤에 붙인다(고른 표 유지)', async () => {
       const { store, svc, roomId, sent, em } = setup();
       pinPlace(store, roomId);
