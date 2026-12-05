@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  Logger,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -56,5 +57,21 @@ describe('AllExceptionsFilter', () => {
     );
     expect(status).toBe(401);
     expect(body.message).toBe('인증이 필요합니다.');
+  });
+
+  it('4xx 는 WARN 한 줄, 5xx 만 ERROR', () => {
+    const warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+    const error = jest
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
+    run(new NotFoundException('Cannot GET /terraform.tfstate'));
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(error).not.toHaveBeenCalled();
+    run(new Error('boom'));
+    expect(error).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+    error.mockRestore();
   });
 });

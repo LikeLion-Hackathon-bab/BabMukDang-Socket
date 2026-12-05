@@ -47,7 +47,13 @@ export class AllExceptionsFilter implements ExceptionFilter {
           : defaultMessage(status);
     }
 
-    this.logger.error(exception);
+    // 4xx 는 잘못된 요청(바깥 스캐너의 없는 주소 포함)이라 한 줄 WARN 만 남긴다.
+    // 전부 ERROR + 스택으로 남기면 진짜 서버 오류가 묻힌다. 5xx 와 모르는 예외만 ERROR.
+    if (Number(status) < 500) {
+      this.logger.warn(`${req.method} ${req.path ?? ''} -> ${status}`);
+    } else {
+      this.logger.error(exception);
+    }
 
     res.status(status).json({
       success: false,
