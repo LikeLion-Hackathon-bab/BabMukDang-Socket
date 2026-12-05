@@ -66,6 +66,19 @@ export function isSpringBusinessError(err: AxiosError): boolean {
   return body.message.trim() !== SPRING_PATH_NOT_FOUND;
 }
 
+/** 응답 없이 연결 단계에서 실패했는지(다시 보내도 안전한 경우) */
+export function isConnectError(e: unknown): boolean {
+  const err = e as AxiosError | undefined;
+  if (!err || err.response) return false;
+  return [
+    'ECONNREFUSED',
+    'ECONNRESET',
+    'EAI_AGAIN',
+    'ENOTFOUND',
+    'EHOSTUNREACH',
+  ].includes(err.code ?? '');
+}
+
 /** 저장 실패를 Client 에 보낼 이유로 나눈다. RoomClosedError 는 호출한 쪽이 먼저 거른다 */
 export function classifySaveError(e: unknown): MeetingSaveError {
   if (e instanceof MeetingSaveError) return e;
@@ -196,12 +209,7 @@ export class ServerService {
       );
     const base = origin.replace(/\/+$/, '').replace(/\/api\/v1$/, '');
     try {
-      await lastValueFrom(
-        this.http.post(base + path, body, {
-          headers: { 'X-Room-Key': key },
-          timeout: 5000,
-        }),
-      );
+      await this.postWithConnectRetry(base + path, body, key);
       return undefined;
     } catch (e) {
       const err = e as AxiosError<{ data?: T; message?: string }>;
@@ -223,6 +231,33 @@ export class ServerService {
           status,
         );
       throw classifySaveError(e);
+    }
+  }
+
+  /** 결과 저장을 다시 보내는 간격. Spring 을 바꿔 띄우는 몇 초 동안 연결이 거부될 수 있다 */
+  resultConnectRetryDelaysMs: readonly number[] = [500, 1500];
+
+  /**
+   * 연결 자체가 안 된 경우(거부·끊김·이름 못 찾음)만 다시 보낸다. Spring 이 요청을 받지 못했으니 겹쳐 저장될 일이 없고,
+   * 받았더라도 같은 값이면 Spring 이 409 + 저장값으로 답한다. 응답이 온 실패와 시간 초과는 바로 넘긴다.
+   */
+  private async postWithConnectRetry(url: string, body: unknown, key: string) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await lastValueFrom(
+          this.http.post(url, body, {
+            headers: { 'X-Room-Key': key },
+            timeout: 5000,
+          }),
+        );
+      } catch (e) {
+        const delay = this.resultConnectRetryDelaysMs[attempt];
+        if (delay === undefined || !isConnectError(e)) throw e;
+        this.logger.warn(
+          `POST ${url} connect failed (${(e as AxiosError).code}), retry ${attempt + 1}`,
+        );
+        await new Promise((r) => setTimeout(r, delay));
+      }
     }
   }
 
