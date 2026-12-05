@@ -1,4 +1,4 @@
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import type { HttpService } from '@nestjs/axios';
 import { INVITATION_ROOM_ID, ServerService } from './server.service';
 
@@ -78,5 +78,52 @@ describe('ServerService.saveConfirmedRestaurant (장소 참조, #176)', () => {
       { restaurant: '초밥 식당' },
       expect.anything(),
     );
+  });
+});
+
+describe('ServerService 결과 저장 재시도(Spring 을 바꿔 띄우는 순간)', () => {
+  const env = { ...process.env };
+  beforeEach(() => {
+    process.env.ROOM_RESULT_KEY = 'k';
+    process.env.SPRING_API_SERVER = 'http://spring/api/v1';
+  });
+  afterAll(() => {
+    process.env = env;
+  });
+  const connErr = () =>
+    Object.assign(new Error('refused'), { code: 'ECONNREFUSED' });
+
+  it('연결이 거부되면 다시 보내 저장한다', async () => {
+    const post = jest
+      .fn()
+      .mockReturnValueOnce(throwError(connErr))
+      .mockReturnValueOnce(of({ data: {} }));
+    const service = new ServerService({ post } as unknown as HttpService);
+    service.resultConnectRetryDelaysMs = [1, 1];
+    await service.saveConfirmedRestaurant('7', '초밥 식당');
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+
+  it('계속 거부되면 정해진 횟수만 보내고 실패로 넘긴다', async () => {
+    const post = jest.fn(() => throwError(connErr));
+    const service = new ServerService({ post } as unknown as HttpService);
+    service.resultConnectRetryDelaysMs = [1, 1];
+    await expect(
+      service.saveConfirmedRestaurant('7', '초밥 식당'),
+    ).rejects.toBeDefined();
+    expect(post).toHaveBeenCalledTimes(3);
+  });
+
+  it('응답이 온 실패(500)는 다시 보내지 않는다', async () => {
+    const err = Object.assign(new Error('500'), {
+      response: { status: 500, data: {}, headers: {} },
+    });
+    const post = jest.fn(() => throwError(() => err));
+    const service = new ServerService({ post } as unknown as HttpService);
+    service.resultConnectRetryDelaysMs = [1, 1];
+    await expect(
+      service.saveConfirmedRestaurant('7', '초밥 식당'),
+    ).rejects.toBeDefined();
+    expect(post).toHaveBeenCalledTimes(1);
   });
 });
