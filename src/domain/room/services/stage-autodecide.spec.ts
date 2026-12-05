@@ -95,7 +95,7 @@ function locations(room: RoomStore, votes: Record<string, string[]>) {
 }
 
 describe('#187 다시 고르기 한 번 뒤 자동 결정', () => {
-  it('메뉴 동점: 처음은 다시 고르기(다음엔 자동이라고 안내), 두 번째는 동점 후보 중 하나로 정하고 넘어간다', async () => {
+  it('메뉴 동점: 처음은 다시 고르기(다음엔 자동이라고 안내), 두 번째는 메뉴판 앞 메뉴로 정하고 넘어간다', async () => {
     const t = setup('announcement', 'menu');
     menuTie(t.room);
     await t.complete();
@@ -110,18 +110,17 @@ describe('#187 다시 고르기 한 번 뒤 자동 결정', () => {
     await t.complete();
     expect(t.store.getStage(t.roomId)).toBe('restaurant');
     const label = t.room.final.menu?.label;
-    expect(['초밥', '국밥']).toContain(label);
-    // 방 id·단계로 정한 무작위라 같은 방이면 늘 같은 후보
-    expect(label).toBe(['초밥', '국밥'][seededIndex(`${t.roomId}:menu`, 2)]);
+    // 싫어하는 사람 수가 같으면(취향 없음) 메뉴판에서 앞에 있는 메뉴
+    expect(label).toBe('초밥');
     const sc = t.changes()[1];
     expect(sc).toMatchObject({
       stage: 'restaurant',
-      decidedBy: 'tie-random',
+      decidedBy: 'tie-break',
       decidedStage: 'menu',
     });
     expect(sc.reason).toBeUndefined();
     expect(sc.message).toBe(
-      `동점이라 동점 메뉴 중 하나(${label})를 무작위로 골랐어요.`,
+      '동점이라 메뉴판에서 먼저 나온 메뉴(초밥)로 정했어요.',
     );
     // 막아 뒀던 확정값을 보낸다
     const fs = t.emitted.find((e) => e.ev === 'final-state-response');
@@ -456,6 +455,75 @@ describe('#187 autoDecide 단위', () => {
     expect(checkStageOutcome(r, 'date')?.reason).toBe('no-votes');
     r.date.pickedByUser.set('2', ['26. 12. 20']);
     expect(checkStageOutcome(r, 'date')?.reason).toBe('no-common-date');
+  });
+
+  describe('메뉴 동점 깨기(싫어하는 사람 수 → 메뉴판 순서)', () => {
+    function tied(): RoomStore {
+      const r = bare();
+      r.participants = new Map(
+        ['1', '2', '3'].map((u) => [
+          u,
+          { userId: u, username: u, ready: false } as never,
+        ]),
+      );
+      r.menu = {
+        availableMenus: [
+          { code: '01016011', label: '연어초밥' }, // 일식
+          { code: '02011029', label: '짬뽕' }, // 중식
+          { code: '04017001', label: '된장찌개' }, // 한식
+        ],
+        menuPerUserSelections: new Map([
+          ['연어초밥', new Set(['1', '2'])],
+          ['짬뽕', new Set(['2', '3'])],
+          ['된장찌개', new Set(['1'])],
+        ]),
+        maxMenusPerUser: 3,
+      };
+      return r;
+    }
+
+    it('싫어하는 사람이 적은 메뉴를 메뉴판 순서보다 먼저 본다', () => {
+      const r = tied();
+      r.tastes = new Map([['3', { dislikes: ['90010003'] }]]); // 일식 싫어함
+      const d = autoDecide(r, 'menu');
+      expect(r.final.menu?.label).toBe('짬뽕');
+      expect(d).toEqual({
+        decidedBy: 'tie-break',
+        label: '짬뽕',
+        message: '동점이라 싫어하는 사람이 가장 적은 메뉴(짬뽕)로 정했어요.',
+      });
+    });
+
+    it('직접 입력한 못 먹는 음식도 싫어하는 사람으로 센다', () => {
+      const r = tied();
+      r.tastes = new Map([['1', { customDislikes: ['연어'] }]]);
+      expect(autoDecide(r, 'menu')?.label).toBe('짬뽕');
+    });
+
+    it('싫어하는 사람 수가 같으면 메뉴판에서 앞에 있는 메뉴', () => {
+      const r = tied();
+      r.tastes = new Map([
+        ['1', { dislikes: ['90010003'] }],
+        ['2', { dislikes: ['90010002'] }],
+      ]);
+      const d = autoDecide(r, 'menu');
+      expect(d?.label).toBe('연어초밥');
+      expect(d?.message).toBe(
+        '동점이라 메뉴판에서 먼저 나온 메뉴(연어초밥)로 정했어요.',
+      );
+    });
+
+    it('방을 나간 사람의 취향은 세지 않는다', () => {
+      const r = tied();
+      r.tastes = new Map([['9', { dislikes: ['90010003'] }]]);
+      expect(autoDecide(r, 'menu')?.label).toBe('연어초밥');
+    });
+
+    it('동점이 아니면 표가 많은 메뉴로 정한다', () => {
+      const r = tied();
+      r.menu!.menuPerUserSelections.get('짬뽕')!.add('1');
+      expect(autoDecide(r, 'menu')?.label).toBe('짬뽕');
+    });
   });
 
   it('seededIndex 는 범위 안이고 결정적이다', () => {

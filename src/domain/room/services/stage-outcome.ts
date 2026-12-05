@@ -1,6 +1,8 @@
 import type { RoomStore } from '../types/room.type';
 import { toKstMeetingDate } from './meeting-time';
 import { kstNow, pastCutoffMinutes } from 'src/domain/time/services/past-time';
+import { tasteScore } from 'src/domain/menu/services/menu-candidates';
+import type { MenuRecommendation } from 'src/domain/menu/types/menu.type';
 
 /**
  * 단계를 넘기기 전에 결과가 정해졌는지 본다 (F55 동점 재투표, F60 공통 날짜·시간 없음).
@@ -163,10 +165,12 @@ export const AUTO_DECIDE_NEXT_HINT =
 /**
  * 어떻게 정했는지. stage-changed 의 decidedBy 로 보낸다(옛 화면은 message 만 보여 준다).
  * - tie-random: 동점 후보 중 하나를 방·단계로 정한 무작위로 골랐다
+ * - tie-break: 동점 후보를 정해 둔 기준(메뉴: 싫어하는 사람 수, 메뉴판 순서)으로 골랐다
  * - no-vote-default: 아무도 고르지 않아 기본값(후보 1순위·추천 1순위·가장 빠른 날 등)으로 정했다
  * - most-available: 모두 되는 날·시간이 없어 가장 많은 사람이 되는 날·시간으로 정했다
  */
-export type AutoDecidedBy = 'tie-random' | 'no-vote-default' | 'most-available';
+export type AutoDecidedBy =
+  'tie-random' | 'tie-break' | 'no-vote-default' | 'most-available';
 
 export interface AutoDecision {
   decidedBy: AutoDecidedBy;
@@ -185,22 +189,54 @@ export function seededIndex(seed: string, size: number): number {
   return (h >>> 0) % size;
 }
 
+/**
+ * 표가 가장 많은 후보를 고른다. 동점이면 breakers 를 차례로 적용해(값이 작은 쪽) 하나로 좁힌다.
+ * 그래도 같으면 방 id·단계로 정한 무작위. breaker 는 몇 번째 기준으로 정했는지다
+ */
 function pickTied<T>(
   roomId: string,
   stage: string,
   items: T[],
   count: (item: T) => number,
-): { item: T; decidedBy: AutoDecidedBy } | undefined {
+  breakers: Array<(item: T, index: number) => number> = [],
+): { item: T; decidedBy: AutoDecidedBy; breaker?: number } | undefined {
   if (items.length === 0) return undefined;
   const max = Math.max(0, ...items.map(count));
   if (max === 0) return { item: items[0], decidedBy: 'no-vote-default' };
-  const top = items.filter((i) => count(i) === max);
-  if (top.length === 1) return { item: top[0], decidedBy: 'most-available' };
+  let top = items
+    .map((item, index) => ({ item, index }))
+    .filter(({ item }) => count(item) === max);
+  if (top.length === 1)
+    return { item: top[0].item, decidedBy: 'most-available' };
+  for (let b = 0; b < breakers.length; b++) {
+    const value = (x: { item: T; index: number }) =>
+      breakers[b](x.item, x.index);
+    const min = Math.min(...top.map(value));
+    top = top.filter((x) => value(x) === min);
+    if (top.length === 1)
+      return { item: top[0].item, decidedBy: 'tie-break', breaker: b };
+  }
   return {
-    item: top[seededIndex(`${roomId}:${stage}`, top.length)],
+    item: top[seededIndex(`${roomId}:${stage}`, top.length)].item,
     decidedBy: 'tie-random',
   };
 }
+
+/** 지금 방에 남은 참여자 중 이 메뉴를 싫어하는 사람 수(취향 점수가 0보다 작은 사람) */
+function dislikersOf(room: RoomStore, menu: MenuRecommendation): number {
+  let n = 0;
+  for (const uid of room.participants.keys()) {
+    const t = room.tastes?.get(uid);
+    if (t && tasteScore(menu.code, [t], menu.label) < 0) n++;
+  }
+  return n;
+}
+
+/** 메뉴 동점을 기준으로 정했을 때 문구. breaker 순서와 같다 */
+const MENU_TIE_BREAK_MESSAGES = [
+  (l: string) => `동점이라 싫어하는 사람이 가장 적은 메뉴(${l})로 정했어요.`,
+  (l: string) => `동점이라 메뉴판에서 먼저 나온 메뉴(${l})로 정했어요.`,
+];
 
 const VOTE_MESSAGES: Record<
   'location-vote' | 'menu',
@@ -409,15 +445,22 @@ export function autoDecide(
     case 'menu': {
       const m = room.menu;
       if (!m) return undefined;
+      // 동점이면 싫어하는 사람이 적은 메뉴, 그다음 메뉴판에서 앞에 있는 메뉴(취향·추천 순서)로 정한다
       const picked = pickTied(
         String(room.roomId),
         stage,
         m.availableMenus,
         (menu) => m.menuPerUserSelections.get(menu.label)?.size ?? 0,
+        [(menu) => dislikersOf(room, menu), (_menu, index) => index],
       );
       if (!picked) return undefined;
       room.final.menu = picked.item;
-      return voteDecision(stage, picked.decidedBy, picked.item.label);
+      return voteDecision(
+        stage,
+        picked.decidedBy,
+        picked.item.label,
+        picked.breaker,
+      );
     }
     default:
       return undefined;
@@ -428,11 +471,17 @@ function voteDecision(
   stage: 'location-vote' | 'menu',
   decidedBy: AutoDecidedBy,
   label: string,
+  breaker?: number,
 ): AutoDecision {
-  // 최다 득표가 하나면 이미 정해졌어야 한다. 여기 오지 않지만 그대로 알린다
-  const message =
-    decidedBy === 'most-available'
-      ? `가장 많이 고른 ${stage === 'menu' ? '메뉴' : '장소'}(${label})로 정했어요.`
-      : VOTE_MESSAGES[stage][decidedBy](label);
+  let message: string;
+  if (decidedBy === 'most-available')
+    // 최다 득표가 하나면 이미 정해졌어야 한다. 여기 오지 않지만 그대로 알린다
+    message = `가장 많이 고른 ${stage === 'menu' ? '메뉴' : '장소'}(${label})로 정했어요.`;
+  else if (decidedBy === 'tie-break')
+    // 기준으로 정하는 것은 지금 메뉴뿐이다
+    message = (
+      MENU_TIE_BREAK_MESSAGES[breaker ?? 0] ?? MENU_TIE_BREAK_MESSAGES[0]
+    )(label);
+  else message = VOTE_MESSAGES[stage][decidedBy](label);
   return { decidedBy, label, message };
 }

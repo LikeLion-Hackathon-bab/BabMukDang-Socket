@@ -9,6 +9,7 @@ import { MenuRecommendationResponseDto } from '../dto/menu-recommendation.dto';
 import {
   buildMenuBallot,
   MENU_BALLOT_SIZE,
+  MENU_PICK_LIMIT,
   MENU_RECOMMEND_TOP_K,
 } from './menu-candidates';
 import { placeMenus } from '../data/place-menu';
@@ -362,7 +363,7 @@ export class MenuService extends BaseService<MenuStore> {
     return {
       availableMenus,
       menuPerUserSelections: new Map(),
-      maxMenusPerUser: 3,
+      maxMenusPerUser: MENU_PICK_LIMIT,
       selectionDeadline: undefined,
     };
   }
@@ -412,6 +413,26 @@ export class MenuService extends BaseService<MenuStore> {
   //   return true;
   // }
 
+  /** 이 사람이 지금 고른 메뉴 수 */
+  countUserPicks(roomId: string, userId: string): number {
+    const state = this.getStepStateSync(roomId);
+    if (!state) return 0;
+    let n = 0;
+    for (const users of state.menuPerUserSelections.values())
+      if (users.has(userId)) n++;
+    return n;
+  }
+
+  /**
+   * 이 선택이 한 사람 상한(maxMenusPerUser)을 넘는가. 이미 고른 메뉴를 다시 누르는 것(취소)은 늘 된다
+   */
+  exceedsPickLimit(roomId: string, userId: string, menuId: string): boolean {
+    const state = this.getStepStateSync(roomId);
+    if (!state) return false;
+    if (state.menuPerUserSelections.get(menuId)?.has(userId)) return false;
+    return this.countUserPicks(roomId, userId) >= state.maxMenusPerUser;
+  }
+
   /**
    * 메뉴를 선택/해제합니다
    */
@@ -421,6 +442,8 @@ export class MenuService extends BaseService<MenuStore> {
     // }
     const state = this.getStepStateSync(roomId);
     if (!state) return false;
+    // 상한을 넘는 새 선택은 받지 않는다(취소는 된다). 거절 안내는 gateway 가 보낸다
+    if (this.exceedsPickLimit(roomId, userId, menuId)) return false;
     let userSelections = state.menuPerUserSelections.get(menuId);
     if (!userSelections) {
       userSelections = state.menuPerUserSelections
