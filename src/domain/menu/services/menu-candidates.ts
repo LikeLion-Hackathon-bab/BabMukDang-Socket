@@ -3,6 +3,8 @@ import { MENU_PROFILE } from '../data/menu-profile';
 
 /** 투표에 올리는 메뉴 수 */
 export const MENU_BALLOT_SIZE = 6;
+/** 한 사람이 고를 수 있는 메뉴 수 */
+export const MENU_PICK_LIMIT = 3;
 /**
  * 걸러질 것을 감안해 추천 서버에 더 달라고 한다.
  * 추천 AI 메뉴의 절반쯤은 반찬·김치·떡이라 투표에 못 올리고, 알레르기로 더 빠질 수 있다.

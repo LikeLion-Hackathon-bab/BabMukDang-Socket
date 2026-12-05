@@ -5,6 +5,7 @@ import type { UserInfo } from 'src/domain/common/types';
 import type { MenuActionDto } from '../dto/request.dto';
 import { WsClient, WsRoom, WsUser } from 'src/domain/common/websoket.decorator';
 import { MenuService } from '../services/menu.service';
+import { MENU_PICK_LIMIT } from '../services/menu-candidates';
 
 @Injectable()
 export class MenuHandlers {
@@ -33,6 +34,20 @@ export class MenuHandlers {
         reason: 'invalid',
         stage: 'menu',
         message: '메뉴판에 없는 메뉴예요. 다시 골라 주세요.',
+      });
+      return;
+    }
+
+    // 한 사람이 고를 수 있는 메뉴 수를 넘으면 받지 않는다(고른 것을 취소하는 것은 된다)
+    if (this.menuService.exceedsPickLimit(roomId, userInfo.userId, menuId)) {
+      const max = this.menuService.getStepStateSync(roomId)?.maxMenusPerUser;
+      this.logger.log(
+        `Rejected pick-menu from ${userInfo.userId} in room ${roomId}: over the limit`,
+      );
+      client.emit('action-rejected', {
+        reason: 'menu-limit',
+        stage: 'menu',
+        message: `메뉴는 ${max ?? MENU_PICK_LIMIT}개까지 고를 수 있어요.`,
       });
       return;
     }
