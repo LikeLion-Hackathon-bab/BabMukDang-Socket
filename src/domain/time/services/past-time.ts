@@ -8,7 +8,7 @@ import { toKstMeetingDate } from 'src/domain/room/services/meeting-time';
  */
 const KST = 'Asia/Seoul';
 
-function kstNow(nowMs: number) {
+export function kstNow(nowMs: number) {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: KST,
     year: 'numeric',

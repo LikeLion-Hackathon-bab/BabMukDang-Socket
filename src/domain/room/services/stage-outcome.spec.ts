@@ -80,11 +80,20 @@ describe('F55·F60 단계 결과 미확정 시 재선택', () => {
       reason: 'no-common-time',
       message: '모두가 가능한 시간대가 없어요. 날짜를 다시 정할게요.',
     });
+    // 날짜로 돌아가는 다시 고르기는 다음에 자동으로 정한다고 약속하지 않는다
+    expect(sc.autoDecideNext).toBeUndefined();
   });
 
   it('공통 날짜 없음 → 날짜 단계 유지', async () => {
     const t = setup('invitation', 'date');
-    t.store.getRoom(t.roomId)!.final.date = '';
+    const room = t.store.getRoom(t.roomId)!;
+    room.date = {
+      pickedByUser: new Map([
+        ['1', ['26. 12. 20']],
+        ['2', ['26. 12. 21']],
+      ]),
+    };
+    room.final.date = '';
     await t.complete();
     expect(t.store.getStage(t.roomId)).toBe('date');
     expect(

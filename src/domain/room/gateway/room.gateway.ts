@@ -27,6 +27,12 @@ import {
 import { isSamePlaceRef, parsePlaceRef } from 'src/domain/common/place-ref';
 import {
   checkStageOutcome,
+  autoDecide,
+  type AutoDecision,
+  canAutoDecide,
+  canAutoDecideNow,
+  STAGE_RETRY_LIMIT,
+  AUTO_DECIDE_NEXT_HINT,
   clearUndecidedFinal,
   type StageRetry,
 } from '../services/stage-outcome';
@@ -742,9 +748,13 @@ export class RoomHandlers {
           this.roomService.getRoom(roomId),
           stage,
         );
+        let decided: AutoDecision | undefined;
         if (retry) {
-          this.retryStage(server, roomId, stage, retry);
-          return;
+          decided = this.autoDecideIfRetried(server, roomId, stage, retry);
+          if (!decided) {
+            this.retryStage(server, roomId, stage, retry);
+            return;
+          }
         }
         if (current < finalStageNum && nextStage) {
           if (nextStage === 'finish') {
@@ -762,6 +772,12 @@ export class RoomHandlers {
           server.to(roomId).emit('stage-changed', {
             stage: nextStage,
             updatedAt: Date.now(),
+            // 자동으로 정했으면 어떻게 정했는지 알린다. 옛 화면은 message 를 안내로 보여 준다(#187)
+            ...(decided && {
+              decidedBy: decided.decidedBy,
+              decidedStage: stage,
+              message: decided.message,
+            }),
             ...this.stageClock(roomId),
           });
           server.to(roomId).emit('ready-state-changed', {
@@ -825,6 +841,36 @@ export class RoomHandlers {
     );
   }
 
+  /**
+   * 같은 단계를 이미 한 번 다시 골랐으면 자동으로 정한다(#187).
+   * 처음이면 횟수만 세고 undefined(다시 고르기). 정할 후보가 없어도 undefined.
+   */
+  private autoDecideIfRetried(
+    server: Server,
+    roomId: string,
+    stage: string,
+    retry: StageRetry,
+  ): AutoDecision | undefined {
+    const room = this.roomService.getRoom(roomId);
+    if (!room || !canAutoDecide(stage)) return undefined;
+    const used = room.stageRetries?.[stage] ?? 0;
+    if (used < STAGE_RETRY_LIMIT) {
+      room.stageRetries = { ...room.stageRetries, [stage]: used + 1 };
+      return undefined;
+    }
+    const decided = autoDecide(room, stage);
+    if (!decided) return undefined;
+    this.logger.log(
+      `Room ${roomId} auto-decided ${stage} by ${decided.decidedBy} after ${retry.reason}`,
+    );
+    // 미확정이라 막아 둔 확정값을 이제 보낸다. 판정을 다시 거치면 동점이라 또 막힌다
+    server.to(roomId).emit('final-state-response', {
+      roomId,
+      finalState: room.final,
+    });
+    return decided;
+  }
+
   private retryStage(
     server: Server,
     roomId: string,
@@ -833,6 +879,12 @@ export class RoomHandlers {
   ) {
     const room = this.roomService.getRoom(roomId);
     if (!room) return;
+    // 같은 단계를 다시 고를 때만 다음에 자동으로 정한다. 시간→날짜로 돌아가면 약속하지 않는다
+    const autoNext =
+      retry.retryStage === stage &&
+      canAutoDecide(stage) &&
+      (room.stageRetries?.[stage] ?? 0) >= STAGE_RETRY_LIMIT &&
+      canAutoDecideNow(room, stage);
     if (retry.retryStage === stage) {
       // 같은 단계 재투표: 동점 첫 후보로 계산된 확정값을 남기지 않는다(후속 리뷰 FU-16)
       if (stage === 'date') room.final.date = '';
@@ -857,7 +909,11 @@ export class RoomHandlers {
       stage: retry.retryStage,
       updatedAt: Date.now(),
       reason: retry.reason,
-      message: retry.message,
+      message: autoNext
+        ? `${retry.message} ${AUTO_DECIDE_NEXT_HINT}`
+        : retry.message,
+      // 다음 마감에도 안 정해지면 자동으로 정한다(#187)
+      ...(autoNext && { autoDecideNext: true }),
       ...this.stageClock(roomId),
     });
     server.to(roomId).emit('ready-state-changed', {

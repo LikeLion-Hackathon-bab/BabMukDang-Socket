@@ -78,6 +78,8 @@ export interface RoomStore {
   menuRerolls?: number;
   /** 다시 추천받기 전에 메뉴판에 올랐던 메뉴(code·label). 새 메뉴판에서 뺀다(#155) */
   menuShown?: { code: string; label: string }[];
+  /** 단계마다 결과가 안 정해져 다시 고르게 한 횟수(단계 → 횟수). 한도를 넘으면 자동으로 정한다(#187) */
+  stageRetries?: Record<string, number>;
   /** 마지막 확인 단계에서 마감돼 타이머를 멈춤. 다시 들어와도 새로 걸지 않는다 */
   timerSettled?: boolean;
 }
