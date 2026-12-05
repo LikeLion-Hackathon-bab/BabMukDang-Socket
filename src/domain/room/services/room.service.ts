@@ -31,6 +31,7 @@ import {
 } from '../persistence/room-snapshot.store';
 import {
   deserializeRoom,
+  isNewerSnapshot,
   serializeRoom,
 } from '../persistence/room-snapshot.codec';
 /** 초대 시드의 참가자 이름. Spring 은 userName 으로 보낸다(예전 형식 username 도 받는다) */
@@ -238,8 +239,9 @@ export class RoomStoreService
       return 'skipped';
     const room = deserializeRoom(json);
     if (!room || room.roomId !== roomId) {
-      // 옛 판(카카오 장소 이름·좌표를 담던 v1, #176)은 되살리지 않고 지운다
-      if (!room) void this.removeSnapshot(roomId);
+      // 옛 판(카카오 장소 이름·좌표를 담던 v1, #176)은 되살리지 않고 지운다.
+      // 더 새 판 스냅샷은 되돌린 배포라서 지우지 않는다(다시 앞으로 배포하면 방이 살아난다)
+      if (!room && !isNewerSnapshot(json)) void this.removeSnapshot(roomId);
       return 'skipped';
     }
     // finish 는 Spring 저장이 끝난 방이다. 지우다 실패해 남은 것이므로 되살리지 않는다(리뷰 S3)

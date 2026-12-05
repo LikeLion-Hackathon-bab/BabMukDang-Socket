@@ -53,3 +53,16 @@ export function deserializeRoom(json: string): RoomStore | undefined {
     return undefined;
   }
 }
+
+/**
+ * 이 서버가 모르는 더 새 형식(v 가 더 큼)인지. 새 판 배포가 실패해 옛 판으로 되돌아간 경우다.
+ * 그런 스냅샷은 지우지 않고 남겨 둔다. 다시 새 판을 배포하면 진행 중이던 방이 살아난다.
+ */
+export function isNewerSnapshot(json: string): boolean {
+  try {
+    const v = (JSON.parse(json) as { v?: unknown })?.v;
+    return typeof v === 'number' && v > ROOM_SNAPSHOT_VERSION;
+  } catch {
+    return false;
+  }
+}
