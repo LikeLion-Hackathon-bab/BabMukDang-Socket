@@ -401,6 +401,22 @@ describe('#187 autoDecide 단위', () => {
     ).toBeUndefined();
   });
 
+  it('고른 날짜·시간이 모두 지났으면 아무도 안 골랐다고 하지 않는다', () => {
+    const r = bare();
+    r.date = { pickedByUser: new Map([['1', ['26. 12. 01', '26. 12. 04']]]) };
+    expect(autoDecide(r, 'date', morning)).toMatchObject({
+      decidedBy: 'no-vote-default',
+      message: '고른 날짜가 모두 지나서 가장 빠른 날(12월 5일)로 정했어요.',
+    });
+    r.final.date = '26. 12. 05';
+    r.time = { pickedByUser: new Map([['1', ['08:00–09:00']]]) };
+    expect(autoDecide(r, 'time', morning)).toMatchObject({
+      decidedBy: 'no-vote-default',
+      message:
+        '고른 시간이 모두 지나서 가까운 식사 시간(12:00–13:00)으로 정했어요.',
+    });
+  });
+
   it('시간: 정한 날짜에 남은 시간이 없으면 날짜로 돌아가게 판정한다', () => {
     const r = bare();
     const late = Date.parse('2026-12-05T14:10:00Z');

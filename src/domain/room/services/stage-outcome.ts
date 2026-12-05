@@ -257,10 +257,14 @@ function decideDate(room: RoomStore, nowMs: number): AutoDecision | undefined {
   if (counts.size === 0) {
     const day = now.minutes < LATE_FOR_TODAY_MIN ? now.date : nextDay(now.date);
     room.final.date = toPickDate(day);
+    // 고른 날이 있었는데 모두 지났으면 그렇게 알린다
+    const why = hasPicks(room.date?.pickedByUser)
+      ? '고른 날짜가 모두 지나서'
+      : '아무도 고르지 않아서';
     return {
       decidedBy: 'no-vote-default',
       label: koreanDay(day),
-      message: `아무도 고르지 않아서 가장 빠른 날(${koreanDay(day)})로 정했어요.`,
+      message: `${why} 가장 빠른 날(${koreanDay(day)})로 정했어요.`,
     };
   }
   // 가장 많은 사람이 되는 날. 같으면 빠른 날(날짜는 빠를수록 좋다고 본다)
@@ -335,10 +339,13 @@ function pickTime(room: RoomStore, nowMs: number): AutoDecision | undefined {
   }
   if (!slot) return undefined;
   const label = `${hhmm(slot[0])}–${hhmm(slot[1])}`;
+  const why = hasPicks(room.time?.pickedByUser)
+    ? '고른 시간이 모두 지나서'
+    : '아무도 고르지 않아서';
   return {
     decidedBy: 'no-vote-default',
     label,
-    message: `아무도 고르지 않아서 가까운 식사 시간(${label})으로 정했어요.`,
+    message: `${why} 가까운 식사 시간(${label})으로 정했어요.`,
   };
 }
 
