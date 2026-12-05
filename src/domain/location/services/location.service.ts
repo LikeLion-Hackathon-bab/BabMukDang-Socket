@@ -36,9 +36,59 @@ export function placeTypeOfPayload(
 /** 지도에서 찍은 곳의 대체 글자 */
 export const POINT_LABEL = '지도에서 고른 위치';
 
-/** 장소 참조로 보일 글자: 사용자가 친 검색어, 점이면 '지도에서 고른 위치' */
-export const labelOfRef = (ref: PlaceRef): string =>
-  isPoint(ref) ? POINT_LABEL : (ref.query ?? POINT_LABEL);
+/** 검색어가 '식당'·'맛집'처럼 어느 곳인지 알 수 없는 말일 때 쓰는 대체 글자(V-06) */
+export const GENERIC_PLACE_LABEL = '약속 장소';
+
+// 낱말 하나하나가 모두 이 목록에 있으면 어느 곳인지 알 수 없는 검색어로 본다('근처 맛집', '식당 추천' 등)
+const GENERIC_WORDS = new Set([
+  '식당',
+  '음식점',
+  '맛집',
+  '밥집',
+  '레스토랑',
+  '카페',
+  '커피',
+  '술집',
+  '주점',
+  '분식',
+  '가게',
+  '근처',
+  '주변',
+  '여기',
+  '장소',
+  '아무데나',
+  '아무거나',
+  '추천',
+  '밥',
+  '점심',
+  '저녁',
+  '아침',
+  'restaurant',
+  'cafe',
+  'food',
+]);
+
+/** 어느 곳인지 알 수 없는 검색어인지('식당', '근처 맛집' 등) */
+export function isGenericPlaceQuery(query: string | undefined): boolean {
+  const words = (query ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return words.length > 0 && words.every((w) => GENERIC_WORDS.has(w));
+}
+
+/**
+ * 장소 참조로 보일 글자: 사용자가 친 검색어, 점이면 '지도에서 고른 위치'.
+ * 검색어가 '식당'처럼 어느 곳인지 알 수 없으면 공고 작성자가 적은 만날 곳 근처, 없으면 '약속 장소'(V-06).
+ * 카카오 장소 이름은 저장하지 않으므로 쓰지 않는다.
+ */
+export const labelOfRef = (ref: PlaceRef, area?: string): string => {
+  if (isPoint(ref)) return POINT_LABEL;
+  const query = ref.query?.trim();
+  if (!query) return POINT_LABEL;
+  if (!isGenericPlaceQuery(query)) return query;
+  const near = area?.trim();
+  return near && !isGenericPlaceQuery(near)
+    ? `${near} 근처`
+    : GENERIC_PLACE_LABEL;
+};
 
 @Injectable()
 export class LocationService extends BaseService<LocationStore> {
@@ -411,7 +461,7 @@ export class LocationService extends BaseService<LocationStore> {
     const candidate: LocationCandidate & { userId: string } = {
       id: candidateId,
       userId,
-      label: labelOfRef(ref),
+      label: labelOfRef(ref, this.roomStore.getRoom(roomId)?.locationInitial),
       ref,
       ...(placeType ? { placeType } : {}),
     };
