@@ -89,7 +89,19 @@ export class MenuService extends BaseService<MenuStore> {
         rerollsLeft: this.roomStore.menuRerollsLeft(roomId),
         // 약속 장소가 식당이면 이름과 식당 종류. 화면이 "OO(초밥·롤)에 맞춘 메뉴" 안내를 띄운다
         place: this.placeOf(roomId),
+        // 참여자 중 알레르기를 등록한 사람이 있으면 true. 화면이 "알레르기를 짐작해 걸렀어요" 안내를 띄운다(누군지는 안 보냄)
+        allergyFiltered: this.hasAllergy(roomId),
       },
+    });
+  }
+
+  private hasAllergy(roomId: string): boolean {
+    const room = this.roomStore.getRoom(roomId);
+    return Array.from(room?.participants.keys() ?? []).some((uid) => {
+      const t = room?.tastes?.get(uid);
+      return (
+        (t?.allergies ?? []).length > 0 || (t?.customAllergies ?? []).length > 0
+      );
     });
   }
   /**
