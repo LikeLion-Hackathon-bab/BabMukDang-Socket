@@ -1,7 +1,11 @@
 import type { Server } from 'socket.io';
 import { RoomHandlers } from '../gateway/room.gateway';
 import { RoomStoreService } from './room.service';
-import { checkStageOutcome, isTie } from './stage-outcome';
+import {
+  AUTO_DECIDE_NEXT_HINT,
+  checkStageOutcome,
+  isTie,
+} from './stage-outcome';
 
 const logger = { log: () => {}, error: () => {} } as never;
 
@@ -78,13 +82,21 @@ describe('F55·F60 단계 결과 미확정 시 재선택', () => {
     expect(sc).toMatchObject({
       stage: 'date',
       reason: 'no-common-time',
-      message: '모두가 가능한 시간대가 없어요. 날짜를 다시 정할게요.',
+      message: `모두가 가능한 시간대가 없어요. 날짜를 다시 정할게요. ${AUTO_DECIDE_NEXT_HINT}`,
+      autoDecideNext: true,
     });
   });
 
   it('공통 날짜 없음 → 날짜 단계 유지', async () => {
     const t = setup('invitation', 'date');
-    t.store.getRoom(t.roomId)!.final.date = '';
+    const room = t.store.getRoom(t.roomId)!;
+    room.date = {
+      pickedByUser: new Map([
+        ['1', ['26. 12. 20']],
+        ['2', ['26. 12. 21']],
+      ]),
+    };
+    room.final.date = '';
     await t.complete();
     expect(t.store.getStage(t.roomId)).toBe('date');
     expect(

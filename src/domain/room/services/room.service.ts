@@ -709,6 +709,11 @@ export class RoomStoreService
         clearRestaurant();
         break;
     }
+    // 직접 앞 단계로 돌아가면 그 단계부터는 다시 고르기를 새로 한 번 준다(#187)
+    if (room.stageRetries)
+      for (const stage of Object.keys(room.stageRetries))
+        if ((order[stage] ?? 0) >= order[target])
+          delete room.stageRetries[stage];
     room.stage = target as AnnouncementStage | InvitationStage;
     room.recoordinations = (room.recoordinations ?? 0) + 1;
     if (userId !== undefined)

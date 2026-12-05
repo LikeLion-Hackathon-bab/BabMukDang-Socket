@@ -1,4 +1,6 @@
 import type { RoomStore } from '../types/room.type';
+import { toKstMeetingDate } from './meeting-time';
+import { kstNow, pastCutoffMinutes } from 'src/domain/time/services/past-time';
 
 /**
  * 단계를 넘기기 전에 결과가 정해졌는지 본다 (F55 동점 재투표, F60 공통 날짜·시간 없음).
@@ -87,9 +89,17 @@ export function checkStageOutcome(
   if (!room) return undefined;
   switch (stage) {
     case 'date':
-      return room.final.date ? undefined : retry('no-common-date', 'date');
+      if (room.final.date) return undefined;
+      // 아무도 고르지 않았는데 '모두가 가능한 날짜가 없어요'가 뜨던 문제(#187)
+      return hasPicks(room.date?.pickedByUser)
+        ? retry('no-common-date', 'date')
+        : retry('no-votes', 'date');
     case 'time':
-      return room.final.time ? undefined : retry('no-common-time', 'date');
+      if (room.final.time) return undefined;
+      // 아무도 고르지 않았으면 날짜로 돌아가지 않고 시간을 다시 고른다
+      return hasPicks(room.time?.pickedByUser)
+        ? retry('no-common-time', 'date')
+        : retry('no-votes', 'time');
     case 'location':
       // 후보가 없으면 투표 단계에서 고를 것이 없어 빠져나올 수 없다(재리뷰 N1)
       return room.location?.candidates.size
@@ -108,4 +118,274 @@ export function checkStageOutcome(
     default:
       return undefined;
   }
+}
+
+function hasPicks(picked: Map<string, string[]> | undefined): boolean {
+  if (!picked) return false;
+  for (const list of picked.values()) if (list?.length) return true;
+  return false;
+}
+
+/**
+ * 다시 고르기 한 번 뒤에도 정해지지 않으면 자동으로 정한다(#187).
+ * 식당(마지막, 전원 준비 필요)·장소 후보 넣기는 고를 후보가 없거나 범위 밖이라 하지 않는다.
+ */
+export const AUTO_DECIDE_STAGES = [
+  'date',
+  'time',
+  'location-vote',
+  'menu',
+] as const;
+
+export function canAutoDecide(stage: string): boolean {
+  return (AUTO_DECIDE_STAGES as readonly string[]).includes(stage);
+}
+
+/** 같은 단계를 다시 고르게 하는 횟수. 이만큼 다시 한 뒤에도 안 정해지면 자동으로 정한다 */
+export const STAGE_RETRY_LIMIT = 1;
+
+/** 다시 고르기 안내 끝에 붙인다. 다음에는 자동으로 정한다는 것을 미리 알린다 */
+export const AUTO_DECIDE_NEXT_HINT =
+  '다음 마감에도 정해지지 않으면 자동으로 정해요.';
+
+/**
+ * 어떻게 정했는지. stage-changed 의 decidedBy 로 보낸다(옛 화면은 message 만 보여 준다).
+ * - tie-random: 동점 후보 중 하나를 방·단계로 정한 무작위로 골랐다
+ * - no-vote-default: 아무도 고르지 않아 기본값(후보 1순위·추천 1순위·가장 빠른 날 등)으로 정했다
+ * - most-available: 모두 되는 날·시간이 없어 가장 많은 사람이 되는 날·시간으로 정했다
+ */
+export type AutoDecidedBy = 'tie-random' | 'no-vote-default' | 'most-available';
+
+export interface AutoDecision {
+  decidedBy: AutoDecidedBy;
+  /** 정한 값의 보이는 이름(날짜·시간·장소·메뉴) */
+  label: string;
+  message: string;
+}
+
+/** 방 id·단계로 정하는 무작위 번호. 같은 방·단계면 서버를 다시 띄워도 같은 후보가 뽑힌다 */
+export function seededIndex(seed: string, size: number): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0) % size;
+}
+
+function pickTied<T>(
+  roomId: string,
+  stage: string,
+  items: T[],
+  count: (item: T) => number,
+): { item: T; decidedBy: AutoDecidedBy } | undefined {
+  if (items.length === 0) return undefined;
+  const max = Math.max(0, ...items.map(count));
+  if (max === 0) return { item: items[0], decidedBy: 'no-vote-default' };
+  const top = items.filter((i) => count(i) === max);
+  if (top.length === 1) return { item: top[0], decidedBy: 'most-available' };
+  return {
+    item: top[seededIndex(`${roomId}:${stage}`, top.length)],
+    decidedBy: 'tie-random',
+  };
+}
+
+const VOTE_MESSAGES: Record<
+  'location-vote' | 'menu',
+  Record<'tie-random' | 'no-vote-default', (label: string) => string>
+> = {
+  'location-vote': {
+    'tie-random': (l) =>
+      `동점이라 동점 장소 중 하나(${l})를 무작위로 골랐어요.`,
+    'no-vote-default': (l) =>
+      `아무도 고르지 않아서 먼저 올라온 장소(${l})로 정했어요.`,
+  },
+  menu: {
+    'tie-random': (l) =>
+      `동점이라 동점 메뉴 중 하나(${l})를 무작위로 골랐어요.`,
+    'no-vote-default': (l) =>
+      `아무도 고르지 않아서 추천 1순위 메뉴(${l})로 정했어요.`,
+  },
+};
+
+/** 'YYYY-MM-DD' → 'YY. MM. DD'(화면이 보내는 날짜 꼴) */
+function toPickDate(iso: string): string {
+  const [y, m, d] = iso.split('-');
+  return `${y.slice(2)}. ${m}. ${d}`;
+}
+
+function koreanDay(iso: string): string {
+  const [, m, d] = iso.split('-');
+  return `${Number(m)}월 ${Number(d)}일`;
+}
+
+/** 'YYYY-MM-DD' 에 하루를 더한다 */
+function nextDay(iso: string): string {
+  const t = Date.UTC(
+    Number(iso.slice(0, 4)),
+    Number(iso.slice(5, 7)) - 1,
+    Number(iso.slice(8, 10)) + 1,
+  );
+  return new Date(t).toISOString().slice(0, 10);
+}
+
+/** 오늘 늦은 시각이면 시간을 고를 칸이 거의 없다. 이 시각(분)부터는 내일을 가장 빠른 날로 본다 */
+const LATE_FOR_TODAY_MIN = 22 * 60;
+
+function decideDate(room: RoomStore, nowMs: number): AutoDecision | undefined {
+  const now = kstNow(nowMs);
+  const counts = new Map<string, number>();
+  for (const list of room.date?.pickedByUser.values() ?? []) {
+    for (const day of new Set((list ?? []).map((d) => toKstMeetingDate(d)))) {
+      // 읽을 수 없거나 이미 지난 날은 셀 수 없다
+      if (!day || day < now.date) continue;
+      counts.set(day, (counts.get(day) ?? 0) + 1);
+    }
+  }
+  if (counts.size === 0) {
+    const day = now.minutes < LATE_FOR_TODAY_MIN ? now.date : nextDay(now.date);
+    room.final.date = toPickDate(day);
+    return {
+      decidedBy: 'no-vote-default',
+      label: koreanDay(day),
+      message: `아무도 고르지 않아서 가장 빠른 날(${koreanDay(day)})로 정했어요.`,
+    };
+  }
+  // 가장 많은 사람이 되는 날. 같으면 빠른 날(날짜는 빠를수록 좋다고 본다)
+  const max = Math.max(...counts.values());
+  const day = Array.from(counts.entries())
+    .filter(([, c]) => c === max)
+    .map(([d]) => d)
+    .sort()[0];
+  room.final.date = toPickDate(day);
+  return {
+    decidedBy: 'most-available',
+    label: koreanDay(day),
+    message: `모두 되는 날이 없어서 가장 많이 되는 날(${koreanDay(day)})로 정했어요.`,
+  };
+}
+
+const SLOT = 30;
+
+function parseRange(r: unknown): [number, number] | null {
+  if (typeof r !== 'string') return null;
+  const m = /^(\d{1,2}):(\d{2})\s*[–-]\s*(\d{1,2}):(\d{2})$/.exec(r.trim());
+  if (!m) return null;
+  const s = Number(m[1]) * 60 + Number(m[2]);
+  const e = Number(m[3]) * 60 + Number(m[4]);
+  return e > s ? [s, e] : null;
+}
+
+function hhmm(min: number): string {
+  return `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+}
+
+/** 아무도 시간을 안 골랐을 때 먼저 볼 식사 시간 */
+const MEAL_SLOTS: [number, number][] = [
+  [12 * 60, 13 * 60],
+  [18 * 60, 19 * 60],
+];
+
+function decideTime(room: RoomStore, nowMs: number): AutoDecision | undefined {
+  const cutoff = pastCutoffMinutes(room.final.date, nowMs);
+  // 지금 다음 칸부터 고를 수 있다
+  const open = (start: number) => start > cutoff;
+  const cover = new Array<number>(24 * (60 / SLOT)).fill(0);
+  for (const list of room.time?.pickedByUser.values() ?? []) {
+    const mine = new Set<number>();
+    for (const r of list ?? []) {
+      const range = parseRange(r);
+      if (!range) continue;
+      for (let t = range[0]; t < range[1] && t < 24 * 60; t += SLOT)
+        if (open(t)) mine.add(Math.floor(t / SLOT));
+    }
+    mine.forEach((i) => cover[i]++);
+  }
+  const max = Math.max(...cover);
+  if (max > 0) {
+    // 가장 많은 사람이 되는 칸이 이어진 첫 구간
+    const first = cover.indexOf(max);
+    let last = first;
+    while (last + 1 < cover.length && cover[last + 1] === max) last++;
+    const label = `${hhmm(first * SLOT)}–${hhmm((last + 1) * SLOT)}`;
+    room.final.time = label;
+    return {
+      decidedBy: 'most-available',
+      label,
+      message: `모두 되는 시간이 없어서 가장 많이 되는 시간(${label})으로 정했어요.`,
+    };
+  }
+  // 아무도 안 골랐으면 점심·저녁 중 지나지 않은 때, 둘 다 지났으면 다음 정각 한 시간
+  let slot = MEAL_SLOTS.find(([s]) => open(s));
+  if (!slot && cutoff !== Number.POSITIVE_INFINITY) {
+    const start = (Math.floor(cutoff / 60) + 1) * 60;
+    if (start + 60 <= 24 * 60) slot = [start, start + 60];
+  }
+  if (!slot) return undefined;
+  const label = `${hhmm(slot[0])}–${hhmm(slot[1])}`;
+  room.final.time = label;
+  return {
+    decidedBy: 'no-vote-default',
+    label,
+    message: `아무도 고르지 않아서 가까운 식사 시간(${label})으로 정했어요.`,
+  };
+}
+
+/**
+ * 단계 결과를 자동으로 정해 room.final 에 넣는다. 정할 후보가 없으면 undefined(다시 고르기).
+ * 동점은 방 id·단계로 정한 무작위, 무투표는 후보 1순위(장소는 먼저 올라온 것, 메뉴는 추천 순서),
+ * 날짜·시간은 가장 많이 되는 것(없으면 가장 빠른 날·가까운 식사 시간)으로 정한다.
+ */
+export function autoDecide(
+  room: RoomStore,
+  stage: string,
+  nowMs: number = Date.now(),
+): AutoDecision | undefined {
+  switch (stage) {
+    case 'date':
+      return decideDate(room, nowMs);
+    case 'time':
+      return decideTime(room, nowMs);
+    case 'location-vote': {
+      const loc = room.location;
+      if (!loc) return undefined;
+      const picked = pickTied(
+        String(room.roomId),
+        stage,
+        Array.from(loc.candidates.values()),
+        (c) => loc.votes.get(c.id)?.size ?? 0,
+      );
+      if (!picked) return undefined;
+      room.final.location = picked.item;
+      return voteDecision(stage, picked.decidedBy, picked.item.label);
+    }
+    case 'menu': {
+      const m = room.menu;
+      if (!m) return undefined;
+      const picked = pickTied(
+        String(room.roomId),
+        stage,
+        m.availableMenus,
+        (menu) => m.menuPerUserSelections.get(menu.label)?.size ?? 0,
+      );
+      if (!picked) return undefined;
+      room.final.menu = picked.item;
+      return voteDecision(stage, picked.decidedBy, picked.item.label);
+    }
+    default:
+      return undefined;
+  }
+}
+
+function voteDecision(
+  stage: 'location-vote' | 'menu',
+  decidedBy: AutoDecidedBy,
+  label: string,
+): AutoDecision {
+  // 최다 득표가 하나면 이미 정해졌어야 한다. 여기 오지 않지만 그대로 알린다
+  const message =
+    decidedBy === 'most-available'
+      ? `가장 많이 고른 ${stage === 'menu' ? '메뉴' : '장소'}(${label})로 정했어요.`
+      : VOTE_MESSAGES[stage][decidedBy](label);
+  return { decidedBy, label, message };
 }
