@@ -82,6 +82,8 @@ export interface RoomStore {
   stageRetries?: Record<string, number>;
   /** 마지막 확인 단계에서 마감돼 타이머를 멈춤. 다시 들어와도 새로 걸지 않는다 */
   timerSettled?: boolean;
+  /** 마지막(식당) 단계 마감 뒤 한 번 준 유예를 썼는지(C-02). 라운드마다 새로 준다 */
+  lastStageGraceUsed?: boolean;
 }
 
 export interface ExtendedParticipant extends Participant {

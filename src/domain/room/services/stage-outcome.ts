@@ -424,6 +424,51 @@ export function autoDecide(
   }
 }
 
+/**
+ * 마지막(식당) 단계 유예가 끝났을 때 정할 식당(C-02). 표가 하나도 없으면 undefined(정할 수 없음).
+ * 모든 표로 가장 많은 후보를 고르고, 같으면 준비한 사람의 표로, 그래도 같으면 방 id 로 정한 무작위로 고른다.
+ * 방은 바꾸지 않는다. 확정값은 부르는 쪽이 만든다(식당 확정값 규칙은 식당 서비스에 있다).
+ */
+export function pickRestaurantByDeadline(
+  room: RoomStore,
+  readyUserIds: string[],
+): { id: string; decidedBy: AutoDecidedBy } | undefined {
+  const r = room.restaurant;
+  if (!r) return undefined;
+  const all = new Map<string, number>();
+  const ready = new Map<string, number>();
+  const readySet = new Set(readyUserIds);
+  r.restaurantUserList.forEach((restaurantId, userId) => {
+    if (!r.candidateIds.includes(restaurantId)) return;
+    all.set(restaurantId, (all.get(restaurantId) ?? 0) + 1);
+    if (readySet.has(String(userId)))
+      ready.set(restaurantId, (ready.get(restaurantId) ?? 0) + 1);
+  });
+  if (all.size === 0) return undefined;
+  const max = Math.max(...all.values());
+  let top = r.candidateIds.filter((id) => all.get(id) === max);
+  if (top.length === 1) return { id: top[0], decidedBy: 'most-available' };
+  const readyMax = Math.max(0, ...top.map((id) => ready.get(id) ?? 0));
+  if (readyMax > 0) {
+    top = top.filter((id) => (ready.get(id) ?? 0) === readyMax);
+    if (top.length === 1) return { id: top[0], decidedBy: 'most-available' };
+  }
+  return {
+    id: top[seededIndex(`${room.roomId}:restaurant`, top.length)],
+    decidedBy: 'tie-random',
+  };
+}
+
+/** 유예가 끝나 정했을 때 알릴 문구 */
+export function restaurantDeadlineMessage(
+  decidedBy: AutoDecidedBy,
+  label: string,
+): string {
+  return decidedBy === 'tie-random'
+    ? `시간이 지나 동점 식당 중 하나(${label})로 정했어요.`
+    : `시간이 지나 준비한 사람 기준으로 식당(${label})을 정했어요.`;
+}
+
 function voteDecision(
   stage: 'location-vote' | 'menu',
   decidedBy: AutoDecidedBy,

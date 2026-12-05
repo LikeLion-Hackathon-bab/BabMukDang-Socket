@@ -171,6 +171,11 @@ export class RoomStoreService
   stageExtendGapMs = 2000;
   /** 한 명만 남았을 때 줄이는 남은 시간. 0 이면 줄이지 않는다 */
   stageLastOneMs = envSeconds('ROOM_STAGE_LAST_ONE_SECONDS', 30) * 1000;
+  /**
+   * 마지막(식당) 단계가 마감되면 한 번 더 주는 유예(C-02). 유예가 끝나면 절반 이상 준비했을 때
+   * 준비한 사람 기준으로 정한다. 0 이면 예전처럼 멈추고 기다린다.
+   */
+  lastStageGraceMs = envSeconds('ROOM_LAST_STAGE_GRACE_SECONDS', 60) * 1000;
   /** '한 명만 남음' 줄이기는 이 인원 이상인 방에서만 한다(2명 방에서 한 명 준비는 절반이라 재촉이 된다) */
   stageLastOneMinPeople = 3;
   /** 재시작으로 되살린 방의 마감이 이보다 가까우면 이만큼으로 늘린다(들어와서 볼 시간) */
@@ -800,6 +805,7 @@ export class RoomStoreService
     room.lastExtendBy = undefined;
     room.shortened = false;
     room.timerSettled = false;
+    room.lastStageGraceUsed = false;
     this.clearStageTimer(roomId);
     room.deadlineAt = undefined;
     if (this.isTimedStage(room.stage)) {
@@ -933,6 +939,30 @@ export class RoomStoreService
     this.scheduleStageTimer(room, this.stageLastOneMs);
     this.markDirty(roomId);
     return true;
+  }
+
+  /**
+   * 마지막 단계 마감 뒤 유예를 한 번 건다(C-02). 이미 썼거나 끈 설정이면 false.
+   * 준비하지 않은 사람 하나가 모두를 막지 않도록, 유예 뒤에는 준비한 사람 기준으로 정한다.
+   */
+  grantLastStageGrace(roomId: Id): boolean {
+    const room = this.rooms.get(roomId);
+    if (!room || room.lastStageGraceUsed || this.lastStageGraceMs <= 0)
+      return false;
+    room.lastStageGraceUsed = true;
+    room.deadlineAt = Date.now() + this.lastStageGraceMs;
+    this.scheduleStageTimer(room, this.lastStageGraceMs);
+    this.markDirty(roomId);
+    return true;
+  }
+
+  /** 준비한 참여자 id */
+  getReadyUserIds(roomId: Id): string[] {
+    const room = this.rooms.get(roomId);
+    if (!room) return [];
+    return [...room.participants.values()]
+      .filter((p) => p.ready)
+      .map((p) => String(p.userId));
   }
 
   /** 마감 시각이 지났는지(타이머 콜백이 돌기 전이라도 서버 시각으로 본다) */

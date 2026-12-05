@@ -34,8 +34,11 @@ import {
   STAGE_RETRY_LIMIT,
   AUTO_DECIDE_NEXT_HINT,
   clearUndecidedFinal,
+  pickRestaurantByDeadline,
+  restaurantDeadlineMessage,
   type StageRetry,
 } from '../services/stage-outcome';
+import { finalRestaurantOf } from 'src/domain/restaurant/services/restaurant.service';
 
 /** Spring 결과 저장이 받는 이름(앞뒤 공백 제외 1–255자). 아니면 undefined */
 export function validName(v: unknown): string | undefined {
@@ -513,7 +516,8 @@ export class RoomHandlers {
 
   /**
    * 단계 마감. 투표 단계는 낸 표로 넘어가고(안 낸 사람은 기권) 결과가 안 정해지면 같은 단계를 다시 한다.
-   * 다음이 저장(finish)인 마지막 단계는 자동 확정하지 않는다. 타이머를 멈추고 안내만 한다.
+   * 다음이 저장(finish)인 마지막 단계는 바로 확정하지 않는다. 한 번 유예하고, 유예 뒤에는
+   * 절반 이상 준비했고 고른 식당이 있으면 준비한 사람 기준으로 정한다(C-02). 아니면 타이머를 멈추고 안내만 한다.
    * 아무도 연결돼 있지 않으면 넘기지 않고 멈춘다. 누가 들어오면 다시 건다.
    */
   private handleStageDeadline<S extends string>(
@@ -542,11 +546,43 @@ export class RoomHandlers {
           (e) => e[1] === current + 1,
         )?.[0];
         if (next === 'finish') {
+          // 준비하지 않은 한 사람이 모두를 막지 않게 한다(C-02). 누가 안 했는지는 밝히지 않는다
+          if (this.roomService.grantLastStageGrace(roomId)) {
+            server.to(roomId).emit('stage-timer', {
+              ...this.roomService.getStageTimer(roomId),
+              graced: true,
+              message: `시간이 지났어요. ${durationLabel(this.roomService.lastStageGraceMs)} 안에 모두 준비하지 않으면 준비한 사람 기준으로 식당을 정해요.`,
+            });
+            this.logger.log(`Grace started at last stage in room ${roomId}`);
+            return;
+          }
+          const room = this.roomService.getRoom(roomId);
+          const ready = this.roomService.getReadyUserIds(roomId);
+          const total = this.roomService.getParticipantCount(roomId);
+          const pick = room ? pickRestaurantByDeadline(room, ready) : undefined;
+          if (
+            room?.lastStageGraceUsed &&
+            pick &&
+            ready.length > 0 &&
+            ready.length * 2 >= total
+          ) {
+            this.logger.log(
+              `Deciding last stage by deadline in room ${roomId} (${ready.length}/${total} ready)`,
+            );
+            emitter.emit('ready-state-completed', {
+              roomId,
+              stage,
+              byDeadline: true,
+            });
+            return;
+          }
           this.roomService.settleStageTimer(roomId);
           server.to(roomId).emit('stage-timer', {
             ...this.roomService.getStageTimer(roomId),
             expired: true,
-            message: '시간이 지났어요. 모두 준비해야 약속이 정해져요.',
+            message: pick
+              ? '시간이 지났어요. 절반 이상 준비해야 약속이 정해져요.'
+              : '시간이 지났어요. 식당을 골라 준비해야 약속이 정해져요.',
           });
           this.logger.log(`Deadline reached at last stage in room ${roomId}`);
           return;
@@ -717,9 +753,11 @@ export class RoomHandlers {
     const progress = async ({
       roomId,
       stage,
+      byDeadline = false,
     }: {
       roomId: string;
       stage: S;
+      byDeadline?: boolean;
     }) => {
       if (!roomId.startsWith(prefix)) return;
       if (this.roomService.getStage(roomId) !== stage) {
@@ -749,7 +787,10 @@ export class RoomHandlers {
           stage,
         );
         let decided: AutoDecision | undefined;
-        if (retry) {
+        // 마지막 단계 유예가 끝나 정하는 경우(C-02): 동점이어도 준비한 사람 표·무작위로 정한다
+        if (byDeadline && nextStage === 'finish')
+          decided = this.decideLastStageByDeadline(server, roomId);
+        if (retry && !decided) {
           decided = this.autoDecideIfRetried(server, roomId, stage, retry);
           if (!decided) {
             this.retryStage(server, roomId, stage, retry);
@@ -835,10 +876,46 @@ export class RoomHandlers {
     };
     emitter.on(
       'ready-state-completed',
-      (event: { roomId: string; stage: S }) => {
+      (event: { roomId: string; stage: S; byDeadline?: boolean }) => {
         void progress(event);
       },
     );
+  }
+
+  /**
+   * 마지막(식당) 단계 유예가 끝났을 때 준비한 사람 기준으로 식당을 정해 확정값에 넣는다(C-02).
+   * 유예를 쓰지 않았거나 고른 식당이 없으면 undefined(정하지 않음).
+   */
+  private decideLastStageByDeadline(
+    server: Server,
+    roomId: string,
+  ): AutoDecision | undefined {
+    const room = this.roomService.getRoom(roomId);
+    if (!room?.lastStageGraceUsed || !room.restaurant) return undefined;
+    const pick = pickRestaurantByDeadline(
+      room,
+      this.roomService.getReadyUserIds(roomId),
+    );
+    if (!pick) return undefined;
+    room.final.restaurant = finalRestaurantOf(
+      room,
+      pick.id,
+      room.restaurant.pinnedId === pick.id,
+      room.restaurant.names?.[pick.id],
+    );
+    const label = room.final.restaurant.label;
+    this.logger.log(
+      `Room ${roomId} decided restaurant by deadline (${pick.decidedBy})`,
+    );
+    server.to(roomId).emit('final-state-response', {
+      roomId,
+      finalState: room.final,
+    });
+    return {
+      decidedBy: pick.decidedBy,
+      label,
+      message: restaurantDeadlineMessage(pick.decidedBy, label),
+    };
   }
 
   /**
