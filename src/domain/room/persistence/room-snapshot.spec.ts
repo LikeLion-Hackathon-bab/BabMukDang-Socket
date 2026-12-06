@@ -263,4 +263,39 @@ describe('방 상태 스냅샷', () => {
     );
     await a.onModuleDestroy();
   });
+
+  it('종료할 때 결과 저장 중인 방은 저장이 끝난 뒤 상태로 스냅샷을 남긴다', async () => {
+    const snap = new MemoryRoomSnapshotStore();
+    const a = makeStore(snap);
+    a.seedFromAnnouncement('announcement:9', {
+      participants: [{ userId: 'u', userName: 'U' }],
+      recentMenu: [],
+    } as never);
+    a.setStage('announcement:9', 'restaurant');
+    expect(a.beginTransition('announcement:9')).toBe(true);
+    // Spring 저장이 0.2초 뒤 끝나고 방이 finish 로 간다
+    setTimeout(() => {
+      a.setStage('announcement:9', 'finish');
+      a.endTransition('announcement:9');
+    }, 200);
+    const started = Date.now();
+    await a.onModuleDestroy();
+    expect(Date.now() - started).toBeGreaterThanOrEqual(150);
+    const saved = snap.data.get('announcement:9');
+    expect(saved === undefined || saved.includes('"finish"')).toBe(true);
+  });
+
+  it('저장이 끝나지 않으면 정해진 시간만 기다리고 종료한다', async () => {
+    const snap = new MemoryRoomSnapshotStore();
+    const a = makeStore(snap);
+    a.shutdownWaitMs = 100;
+    a.seedFromAnnouncement('announcement:10', {
+      participants: [{ userId: 'u', userName: 'U' }],
+      recentMenu: [],
+    } as never);
+    a.beginTransition('announcement:10');
+    const started = Date.now();
+    await a.onModuleDestroy();
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
 });

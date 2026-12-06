@@ -106,6 +106,12 @@ export class RoomStoreService
   /** 저장·삭제 실패 뒤 다시 시도하는 간격 */
   snapshotRetryMs = 2000;
   /**
+   * 종료할 때 Spring 결과 저장 중인 방을 기다리는 최대 시간. 저장이 끝난 뒤 상태를 스냅샷에 남겨야
+   * 다시 떴을 때 이미 확정된 방이 앞 단계로 돌아가지 않는다. 저장 요청은 5초 제한 + 1번 재시도(최대 약 10초)라 11초.
+   * 공고·초대 두 서비스가 차례로 기다리므로 서버 compose 의 socket 종료 대기(stop_grace_period 30s)가 그 합보다 길어야 한다.
+   */
+  shutdownWaitMs = 11_000;
+  /**
    * 기동 때 전체 복원(loadAll)이 실패했는지. 그동안 오는 시드·나가기·연결은 해당 방 키를
    * 먼저 읽어 확인하고, 뒤에서 전체 복원을 다시 시도한다(리뷰 S3-(4)).
    */
@@ -377,6 +383,11 @@ export class RoomStoreService
   }
 
   async onModuleDestroy(): Promise<void> {
+    // 다른 방의 변경은 먼저 저장해 두고(기다리다 강제 종료돼도 남게), 저장 중인 방을 기다린 뒤 한 번 더 저장한다
+    if (this.transitioning.size > 0) {
+      await this.flush();
+      await this.waitTransitions(this.shutdownWaitMs);
+    }
     this.destroying = true;
     if (this.sweepTimer) clearInterval(this.sweepTimer);
     this.sweepTimer = undefined;
@@ -394,6 +405,24 @@ export class RoomStoreService
         this.removeSnapshot(id, false),
       ),
     );
+  }
+
+  /** 결과 저장 중(transitioning)인 방이 없어질 때까지 기다린다. 최대 ms. 남았으면 false. */
+  private async waitTransitions(ms: number): Promise<boolean> {
+    const deadline = Date.now() + ms;
+    if (this.transitioning.size > 0)
+      this.logger.log(
+        `Waiting for ${this.transitioning.size} room result save(s) before shutdown`,
+      );
+    while (this.transitioning.size > 0 && Date.now() < deadline)
+      await new Promise((r) => setTimeout(r, 50));
+    if (this.transitioning.size > 0) {
+      this.logger.warn(
+        `Shutdown with ${this.transitioning.size} room result save(s) still running`,
+      );
+      return false;
+    }
+    return true;
   }
 
   private scheduleRetry(): void {
