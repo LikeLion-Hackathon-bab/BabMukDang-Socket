@@ -19,14 +19,13 @@ export type UserPicksStage = 'date' | 'time';
  * 날짜·시간 고르기 단계의 공통 처리.
  * - 단계에 들어오면 initial-state-response 로 지금까지 고른 값을 보낸다
  * - 모두 준비하면 calculateFinal 로 확정값을 계산해 final-state-response 로 보낸다
- * 하위 클래스는 단계 이름, 응답 필드 이름, 다음 단계, 확정값 계산만 정한다.
+ * 하위 클래스는 단계 이름, 응답 필드 이름, 확정값 계산만 정한다.
  */
 @Injectable()
 export abstract class UserPicksStepService extends BaseService<UserPicks> {
   protected abstract readonly stage: UserPicksStage;
   /** 응답 항목에서 고른 값 목록의 필드 이름(dates, times) */
   protected abstract readonly field: string;
-  protected abstract readonly nextStage: InvitationStage;
   private readonly logger = new Logger(this.constructor.name);
 
   /** 모두가 고른 값으로 확정값을 계산한다. 정할 수 없으면 undefined */
@@ -96,49 +95,12 @@ export abstract class UserPicksStepService extends BaseService<UserPicks> {
     return state;
   }
 
-  validateTransition(
-    roomId: string,
-    fromStage: AnnouncementStage | InvitationStage,
-    toStage: AnnouncementStage | InvitationStage,
-  ): boolean {
-    return fromStage === this.stage && toStage === this.nextStage;
-  }
-
   initializeStep(roomId: string): UserPicks {
     const room = this.roomStore.getRoom(roomId);
     if (!room) this.throwError('Room not found', roomId);
     const init = this.createInitialState();
     room[this.stage] = init;
     return init;
-  }
-
-  resetStep(roomId: string): void {
-    const room = this.roomStore.getRoom(roomId);
-    if (!room) return;
-    room[this.stage] = this.createInitialState();
-    this.bumpVersion(roomId);
-  }
-
-  validateStepState(_roomId: string): boolean {
-    void _roomId;
-    return true;
-  }
-
-  /** PICK_DATES·PICK_TIMES: {userId, dates|times: string[]} 모양인지 */
-  validateBusinessRules(
-    _roomId: string,
-    action: string,
-    payload: unknown,
-  ): boolean {
-    if (action !== `PICK_${this.field.toUpperCase()}`) return false;
-    if (typeof payload !== 'object' || payload === null) return false;
-    const p = payload as Record<string, unknown>;
-    if (typeof p.userId !== 'string') return false;
-    const values = p[this.field];
-    return (
-      Array.isArray(values) &&
-      values.every((v): v is string => typeof v === 'string')
-    );
   }
 
   /** 이 사람이 고른 값 전체를 바꾼다(같은 값은 한 번만) */

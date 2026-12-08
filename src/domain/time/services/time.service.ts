@@ -7,7 +7,6 @@ import { dropPastPart, pastCutoffMinutes } from './past-time';
 export class TimeService extends UserPicksStepService {
   protected readonly stage = 'time';
   protected readonly field = 'times';
-  protected readonly nextStage = 'location';
 
   protected calculateFinal(roomId: string): string | undefined {
     return this.calculateFinalTime(roomId);

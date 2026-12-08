@@ -6,7 +6,6 @@ import { UserPicksStepService } from 'src/domain/room/services/user-picks-step.s
 export class DateService extends UserPicksStepService {
   protected readonly stage = 'date';
   protected readonly field = 'dates';
-  protected readonly nextStage = 'time';
 
   protected calculateFinal(roomId: string): string | undefined {
     return this.calculateFinalDate(roomId);
