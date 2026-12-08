@@ -110,6 +110,8 @@ export class RestaurantService extends BaseService<RestaurantStore> {
         void this.loadView(roomId)
           .then((view) => {
             if (!view) return;
+            // 검색을 기다리는 동안 단계가 바뀌었으면 보내지 않는다(메뉴 단계와 같다)
+            if (this.roomStore.getRoom(roomId)?.stage !== 'restaurant') return;
             // 검색 실패를 방 전체에 알린 뒤 첫 성공은 방 전체로 보낸다.
             // 다시 들어온 사람에게만 가면 나머지는 빈 화면에 남는다(재리뷰 V1-2)
             const toAll = !view.failed && this.searchFailed.delete(roomId);
