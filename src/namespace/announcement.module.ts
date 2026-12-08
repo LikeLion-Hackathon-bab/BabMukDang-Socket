@@ -2,7 +2,11 @@ import { Module } from '@nestjs/common';
 import { AnnouncementGateway } from './announcement.gateway';
 import { JwtService } from '@nestjs/jwt';
 // Removed domain module imports; using namespaced providers instead
-import { RoomStoreService, ServerService } from 'src/domain/room';
+import {
+  ROOM_NAMESPACE_PREFIX,
+  RoomStoreService,
+  ServerService,
+} from 'src/domain/room';
 import { RoomHandlers } from 'src/domain/room';
 import { ChatHandlers } from 'src/domain/chat';
 import { RestaurantHandlers } from 'src/domain/restaurant';
@@ -29,6 +33,8 @@ import { HttpModule } from '@nestjs/axios';
     JwtService,
     AnnouncementGateway,
     // provide namespaced room store
+    // 이 모듈의 방 저장소가 쓸 접두어. 모듈 안에서만 보이므로 두 namespace 가 서로 다른 값을 받는다
+    { provide: ROOM_NAMESPACE_PREFIX, useValue: 'announcement:' },
     { provide: ANNOUNCEMENT_ROOM_STORE, useClass: RoomStoreService },
     // override base handler tokens with namespaced versions
     { provide: RoomHandlers, useClass: AnnouncementRoomHandlers },
