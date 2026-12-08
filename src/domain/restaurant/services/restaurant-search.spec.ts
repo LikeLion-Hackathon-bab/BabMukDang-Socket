@@ -335,6 +335,19 @@ describe('RestaurantService 검색', () => {
     expect(q.get('sort')).toBe('distance');
   });
 
+  it('(AI3-06) 분류용 메뉴 이름은 간판 이름으로 찾고 다시 찾는 조건도 같다', async () => {
+    const { store, svc, roomId } = setup();
+    store.getFinalState(roomId)!.menu = {
+      code: 'x',
+      label: '돼지고기김치찌개',
+    };
+    await svc.getStepState(roomId);
+    expect(new URL(lastUrl, 'http://x').searchParams.get('query')).toBe(
+      '김치찌개',
+    );
+    expect(svc.searchRefOf(roomId)?.query).toBe('김치찌개');
+  });
+
   it('만남 장소 좌표가 없으면 반경 없이 정확도순으로 찾는다', async () => {
     const { svc, roomId } = setup();
     await svc.getStepState(roomId);

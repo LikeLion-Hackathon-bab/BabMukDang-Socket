@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { menuSearchWord } from './menu-search-word';
 import { BaseService } from 'src/domain/common/base.service';
 import {
   FinalRestaurant,
@@ -178,7 +179,7 @@ export class RestaurantService extends BaseService<RestaurantStore> {
    */
   searchRefOf(roomId: string) {
     const final = this.roomStore.getRoom(roomId)?.final;
-    const query = final?.menu?.label?.trim();
+    const query = menuSearchWord(final?.menu?.label);
     if (!query) return undefined;
     return {
       query,
@@ -380,7 +381,7 @@ export class RestaurantService extends BaseService<RestaurantStore> {
         : undefined;
     let found: Restaurant[];
     try {
-      const res = await this.kakao.keyword(menuLabel, {
+      const res = await this.kakao.keyword(menuSearchWord(menuLabel), {
         // 만남 장소를 알면 걸어서 갈 거리(2km) 안에서 가까운 순으로 찾는다.
         // 예전에는 반경 10km·정확도순이라 다른 구 식당이 섞이고 지도가 서울 전체로 넓어졌다.
         center: base ? { lat: base.lat, lng: base.lng } : undefined,
@@ -607,7 +608,7 @@ export function finalRestaurantOf(
   name?: string,
 ): FinalRestaurant {
   const location = room.final.location;
-  const menu = room.final.menu?.label?.trim() ?? '';
+  const menu = menuSearchWord(room.final.menu?.label);
   // 이름을 비워 두면 '{메뉴} 식당'. 약속 장소 식당이어도 장소 검색어('식당' 등)를 쓰지 않는다(#188)
   if (pinned && location)
     return {
