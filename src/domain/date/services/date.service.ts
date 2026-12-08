@@ -1,114 +1,14 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { BaseService } from 'src/domain/common/base.service';
-import { RoomStoreService } from 'src/domain/room/services/room.service';
-import { DateStore } from 'src/domain/date/types/date.type';
-import {
-  AnnouncementStage,
-  InvitationStage,
-} from 'src/domain/common/types/stage';
+import { Injectable } from '@nestjs/common';
+import { UserPicksStepService } from 'src/domain/room/services/user-picks-step.service';
 
+/** 초대방 날짜 고르기. 모두가 고른 날짜 중 가장 빠른 공통 날짜로 정한다 */
 @Injectable()
-export class DateService extends BaseService<DateStore> {
-  private readonly logger = new Logger(DateService.name);
-  constructor(readonly roomStore: RoomStoreService) {
-    super(roomStore);
-    const emitter = this.roomStore.getEventEmitter();
-    emitter.on(
-      'request-initial-state',
-      ({
-        roomId,
-        stage,
-        target,
-      }: {
-        roomId: string;
-        stage: InvitationStage;
-        target?: string;
-      }) => {
-        if (stage !== 'date') return;
-        this.logger.log(`Initialized date state for room ${roomId}`);
-        emitter.emit('initial-state-response', {
-          roomId,
-          target,
-          stage: 'date',
-          initialState: this.serialize(
-            this.getStepState(roomId) ?? this.initializeStep(roomId),
-          ),
-        });
-      },
-    );
-    emitter.on(
-      'request-final-state',
-      ({
-        roomId,
-        stage,
-      }: {
-        roomId: string;
-        stage: AnnouncementStage | InvitationStage;
-      }) => {
-        if (stage !== 'date') return;
-        const finalDate = this.calculateFinalDate(roomId);
-        const finalState = this.roomStore.getFinalState(roomId);
-        if (!finalState) return;
-        finalState.date = finalDate ?? '';
-        emitter.emit('final-state-response', {
-          roomId,
-          finalState,
-        });
-      },
-    );
-  }
+export class DateService extends UserPicksStepService {
+  protected readonly stage = 'date';
+  protected readonly field = 'dates';
 
-  getStepState(roomId: string): DateStore | undefined {
-    const room = this.roomStore.getRoom(roomId);
-    if (!room) return undefined;
-    if (room.date === undefined) return undefined;
-    return room.date;
-  }
-
-  updateStepState(
-    roomId: string,
-    updateFn: (state: DateStore) => void,
-  ): DateStore {
-    const room = this.roomStore.getRoom(roomId);
-    if (!room) this.throwError('Room not found', roomId);
-    if (room.date === undefined) {
-      room.date = this.createInitialState();
-    }
-    updateFn(room.date);
-    this.bumpVersion(roomId);
-    return room.date;
-  }
-
-  initializeStep(roomId: string): DateStore {
-    const room = this.roomStore.getRoom(roomId);
-    if (!room) this.throwError('Room not found', roomId);
-    const init = this.createInitialState();
-    room.date = init;
-    return init;
-  }
-
-  private createInitialState(): DateStore {
-    return {
-      pickedByUser: new Map(),
-    };
-  }
-
-  pickMany(roomId: string, userId: string, dates: string[]) {
-    this.updateStepState(roomId, (state) => {
-      state.pickedByUser.set(userId, Array.from(new Set(dates)));
-    });
-  }
-
-  getSerialized(roomId: string) {
-    const state = this.getStepState(roomId);
-    return state ? this.serialize(state) : [];
-  }
-
-  private serialize(state: DateStore) {
-    return Array.from(state.pickedByUser.entries()).map(([userId, dates]) => ({
-      userId,
-      dates,
-    }));
+  protected calculateFinal(roomId: string): string | undefined {
+    return this.calculateFinalDate(roomId);
   }
 
   /**

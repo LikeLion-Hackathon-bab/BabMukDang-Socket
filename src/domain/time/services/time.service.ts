@@ -1,115 +1,15 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { BaseService } from 'src/domain/common/base.service';
-import { RoomStoreService } from 'src/domain/room/services/room.service';
-import { TimeStore } from '../types/time.type';
+import { Injectable } from '@nestjs/common';
+import { UserPicksStepService } from 'src/domain/room/services/user-picks-step.service';
 import { dropPastPart, pastCutoffMinutes } from './past-time';
-import {
-  AnnouncementStage,
-  InvitationStage,
-} from 'src/domain/common/types/stage';
 
+/** 초대방 시간 고르기. 모두가 고른 구간의 공통 부분 중 가장 이른 구간으로 정한다 */
 @Injectable()
-export class TimeService extends BaseService<TimeStore> {
-  private readonly logger = new Logger(TimeService.name);
-  constructor(readonly roomStore: RoomStoreService) {
-    super(roomStore);
-    const emitter = this.roomStore.getEventEmitter();
-    emitter.on(
-      'request-initial-state',
-      ({
-        roomId,
-        stage,
-        target,
-      }: {
-        roomId: string;
-        stage: InvitationStage;
-        target?: string;
-      }) => {
-        if (stage !== 'time') return;
-        this.logger.log(`Initialized time state for room ${roomId}`);
-        emitter.emit('initial-state-response', {
-          roomId,
-          target,
-          stage: 'time',
-          initialState: this.serialize(
-            this.getStepState(roomId) ?? this.initializeStep(roomId),
-          ),
-        });
-      },
-    );
-    emitter.on(
-      'request-final-state',
-      ({
-        roomId,
-        stage,
-      }: {
-        roomId: string;
-        stage: AnnouncementStage | InvitationStage;
-      }) => {
-        if (stage !== 'time') return;
-        const finalTime = this.calculateFinalTime(roomId);
-        const finalState = this.roomStore.getFinalState(roomId);
-        if (!finalState) return;
-        finalState.time = finalTime ?? '';
-        emitter.emit('final-state-response', {
-          roomId,
-          finalState,
-        });
-      },
-    );
-  }
+export class TimeService extends UserPicksStepService {
+  protected readonly stage = 'time';
+  protected readonly field = 'times';
 
-  getStepState(roomId: string): TimeStore | undefined {
-    const room = this.roomStore.getRoom(roomId);
-    if (!room) return undefined;
-    if (room.time === undefined) return undefined;
-    return room.time;
-  }
-
-  updateStepState(
-    roomId: string,
-    updateFn: (state: TimeStore) => void,
-  ): TimeStore {
-    const room = this.roomStore.getRoom(roomId);
-    if (!room) this.throwError('Room not found', roomId);
-    if (room.time === undefined) {
-      room.time = this.createInitialState();
-    }
-    updateFn(room.time);
-    this.bumpVersion(roomId);
-    return room.time;
-  }
-
-  initializeStep(roomId: string): TimeStore {
-    const room = this.roomStore.getRoom(roomId);
-    if (!room) this.throwError('Room not found', roomId);
-    const init = this.createInitialState();
-    room.time = init;
-    return init;
-  }
-
-  private createInitialState(): TimeStore {
-    return {
-      pickedByUser: new Map(),
-    };
-  }
-
-  pickMany(roomId: string, userId: string, times: string[]) {
-    this.updateStepState(roomId, (state) => {
-      state.pickedByUser.set(userId, Array.from(new Set(times)));
-    });
-  }
-
-  getSerialized(roomId: string) {
-    const state = this.getStepState(roomId);
-    return state ? this.serialize(state) : [];
-  }
-
-  private serialize(state: TimeStore) {
-    return Array.from(state.pickedByUser.entries()).map(([userId, times]) => ({
-      userId,
-      times,
-    }));
+  protected calculateFinal(roomId: string): string | undefined {
+    return this.calculateFinalTime(roomId);
   }
 
   /**
