@@ -80,53 +80,12 @@ export class TimeService extends BaseService<TimeStore> {
     return room.time;
   }
 
-  validateTransition(
-    roomId: string,
-    fromStage: AnnouncementStage | InvitationStage,
-    toStage: AnnouncementStage | InvitationStage,
-  ): boolean {
-    return fromStage === 'time' && toStage === 'location';
-  }
-
   initializeStep(roomId: string): TimeStore {
     const room = this.roomStore.getRoom(roomId);
     if (!room) this.throwError('Room not found', roomId);
     const init = this.createInitialState();
     room.time = init;
     return init;
-  }
-
-  resetStep(roomId: string): void {
-    const room = this.roomStore.getRoom(roomId);
-    if (!room) return;
-    room.time = this.createInitialState();
-    this.bumpVersion(roomId);
-  }
-
-  validateStepState(_roomId: string): boolean {
-    void _roomId;
-    return true;
-  }
-
-  validateBusinessRules(
-    roomId: string,
-    action: string,
-    payload: unknown,
-  ): boolean {
-    switch (action) {
-      case 'PICK_TIMES': {
-        if (typeof payload !== 'object' || payload === null) return false;
-        const p = payload as { userId?: unknown; times?: unknown };
-        if (typeof p.userId !== 'string') return false;
-        const timesUnknown: unknown = p.times;
-        if (!Array.isArray(timesUnknown)) return false;
-        return (timesUnknown as unknown[]).every(
-          (t): t is string => typeof t === 'string',
-        );
-      }
-      default:
-        return false;
-    }
   }
 
   private createInitialState(): TimeStore {

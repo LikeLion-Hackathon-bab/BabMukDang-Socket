@@ -100,9 +100,7 @@ export class InvitationGateway
     private readonly time: TimeHandlers,
     private readonly rateLimiter: WsRateLimiter,
     private readonly memberStatus: MemberStatusChecker,
-  ) {
-    this.roomService.isInvitation = true;
-  }
+  ) {}
 
   @WebSocketServer()
   server: Server;

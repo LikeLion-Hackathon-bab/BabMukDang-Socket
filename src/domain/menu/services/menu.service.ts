@@ -168,29 +168,6 @@ export class MenuService extends BaseService<MenuStore> {
   }
 
   /**
-   * 단계 전환을 검증합니다
-   */
-  validateTransition(
-    roomId: string,
-    fromStage: AnnouncementStage | InvitationStage,
-    toStage: AnnouncementStage | InvitationStage,
-  ): boolean {
-    if (fromStage !== 'menu') return false;
-    if (toStage !== 'restaurant') return false;
-
-    // 상태 검증
-    const state = this.getStepStateSync(roomId);
-    if (!state) return false;
-
-    // 최소 메뉴 수 확인
-    if (state.availableMenus.length < 1) {
-      return false;
-    }
-
-    return true;
-  }
-
-  /**
    * 상태를 초기화합니다
    */
   async initializeStep(roomId: string): Promise<MenuStore> {
@@ -222,119 +199,6 @@ export class MenuService extends BaseService<MenuStore> {
       this.inflight.set(roomId, pending);
     }
     return pending;
-  }
-
-  /**
-   * 상태를 리셋합니다
-   */
-  async resetStep(roomId: string): Promise<void> {
-    const room = this.roomStore.getRoom(roomId);
-    if (room && room.menu) {
-      room.menu = await this.createInitialState(roomId);
-      this.bumpVersion(roomId);
-      this.logger.log(`Reset menu state for room ${roomId}`);
-    }
-  }
-
-  /**
-   * 상태가 유효한지 검증합니다
-   */
-  validateStepState(roomId: string): boolean {
-    const state = this.getStepStateSync(roomId);
-    if (!state) return false;
-
-    // 기본 유효성 검사
-    if (state.maxMenusPerUser < 1) return false;
-
-    // 사용자별 선택 수가 최대 제한을 초과하지 않는지 확인
-    for (const selections of state.menuPerUserSelections.values()) {
-      if (selections.size > state.maxMenusPerUser) {
-        return false;
-      }
-    }
-
-    return true;
-  }
-
-  /**
-   * 비즈니스 로직을 검증합니다
-   */
-  validateBusinessRules(roomId: string, action: string, payload: any): boolean {
-    switch (action) {
-      case 'ADD_MENU':
-        return this.validateAddMenu(roomId, payload);
-      case 'REMOVE_MENU':
-        return this.validateRemoveMenu(roomId, payload);
-      case 'SELECT_MENU':
-        return this.validateSelectMenu(roomId, payload);
-      case 'SET_FINAL_MENU':
-        return this.validateSetFinalMenu(roomId, payload);
-      default:
-        return false;
-    }
-  }
-
-  /**
-   * 메뉴 추가를 검증합니다
-   */
-  private validateAddMenu(roomId: string, payload: any): boolean {
-    if (!payload.name || typeof payload.name !== 'string') return false;
-    if (!payload.category || typeof payload.category !== 'string') return false;
-    if (payload.price && typeof payload.price !== 'number') return false;
-    if (payload.price && payload.price < 0) return false;
-
-    return true;
-  }
-
-  /**
-   * 메뉴 제거를 검증합니다
-   */
-  private validateRemoveMenu(roomId: string, payload: any): boolean {
-    if (!payload.menuId || typeof payload.menuId !== 'string') return false;
-
-    const state = this.getStepStateSync(roomId);
-    if (!state) return false;
-
-    // 메뉴가 존재하는지 확인
-    if (!state.availableMenus.some((menu) => menu.code === payload.menuId))
-      return false;
-
-    return true;
-  }
-
-  /**
-   * 메뉴 선택을 검증합니다
-   */
-  private validateSelectMenu(roomId: string, payload: any): boolean {
-    if (!payload.menuId || typeof payload.menuId !== 'string') return false;
-    if (!payload.userId || typeof payload.userId !== 'string') return false;
-
-    const state = this.getStepStateSync(roomId);
-    if (!state) return false;
-
-    // 메뉴가 존재하는지 확인
-    if (!state.availableMenus.some((menu) => menu.code === payload.menuId))
-      return false;
-
-    // 사용자가 방에 있는지 확인
-    if (!this.isUserInRoom(roomId, payload.userId)) return false;
-    return true;
-  }
-
-  /**
-   * 최종 메뉴 설정을 검증합니다
-   */
-  private validateSetFinalMenu(roomId: string, payload: any): boolean {
-    if (!payload.menuId || typeof payload.menuId !== 'string') return false;
-
-    const state = this.getStepStateSync(roomId);
-    if (!state) return false;
-
-    // 메뉴가 존재하는지 확인
-    if (!state.availableMenus.some((menu) => menu.code === payload.menuId))
-      return false;
-
-    return true;
   }
 
   /**
@@ -381,51 +245,6 @@ export class MenuService extends BaseService<MenuStore> {
     };
   }
 
-  /**
-   * 메뉴를 추가합니다
-   */
-  // addMenu(roomId: string, menu: MenuOption): boolean {
-  //   if (!this.validateAddMenu(roomId, menu)) {
-  //     return false;
-  //   }
-
-  //   this.updateStepState(roomId, (state) => {
-  //     state.availableMenus.add(menu);
-  //   });
-
-  //   this.logger.log(
-  //     `Added menu ${menu.menuCategoryId} (${menu.menuName}) to room ${roomId}`,
-  //   );
-  //   return true;
-  // }
-
-  /**
-   * 메뉴를 제거합니다
-   */
-  // removeMenu(roomId: string, menuId: string): boolean {
-  //   if (!this.validateRemoveMenu(roomId, { menuId })) {
-  //     return false;
-  //   }
-
-  //   this.updateStepState(roomId, (state) => {
-  //     state.availableMenus.delete(menuId);
-
-  //     // 사용자 선택에서도 제거
-  //     for (const [userId, selections] of state.userSelections.entries()) {
-  //       selections.delete(menuId);
-  //       state.userSelections.set(userId, selections);
-  //     }
-
-  //     // 최종 선택된 메뉴였다면 선택 해제
-  //     if (state.finalSelection === menuId) {
-  //       state.finalSelection = undefined;
-  //     }
-  //   });
-
-  //   this.logger.log(`Removed menu ${menuId} from room ${roomId}`);
-  //   return true;
-  // }
-
   /** 이 사람이 지금 고른 메뉴 수 */
   countUserPicks(roomId: string, userId: string): number {
     const state = this.getStepStateSync(roomId);
@@ -450,9 +269,6 @@ export class MenuService extends BaseService<MenuStore> {
    * 메뉴를 선택/해제합니다
    */
   selectMenu(roomId: string, userId: string, menuId: string): boolean {
-    // if (!this.validateSelectMenu(roomId, { menuId, userId })) {
-    //   return false;
-    // }
     const state = this.getStepStateSync(roomId);
     if (!state) return false;
     // 상한을 넘는 새 선택은 받지 않는다(취소는 된다). 거절 안내는 gateway 가 보낸다
@@ -481,26 +297,6 @@ export class MenuService extends BaseService<MenuStore> {
   getMenus(roomId: string): MenuRecommendation[] {
     const state = this.getStepStateSync(roomId);
     return state ? state.availableMenus : [];
-  }
-  /**
-   * 사용자의 메뉴 선택을 가져옵니다
-   */
-  getUserSelections(roomId: string, userId: string): string[] {
-    const state = this.getStepStateSync(roomId);
-    if (!state) return [];
-
-    const selections = state.menuPerUserSelections.get(userId);
-    return selections ? Array.from(selections) : [];
-  }
-
-  /**
-   * 모든 사용자의 메뉴 선택을 가져옵니다
-   */
-  getAllUserSelections(roomId: string): Map<string, Set<string>> {
-    const state = this.getStepStateSync(roomId);
-    if (!state) return new Map();
-
-    return state.menuPerUserSelections;
   }
 
   getAllUserSelectionsSerialized(roomId: string): {
@@ -562,24 +358,4 @@ export class MenuService extends BaseService<MenuStore> {
     });
     return finalMenu;
   }
-
-  /**
-   * 모든 참여자가 메뉴 선택을 완료했는지 확인합니다
-   */
-  // allUsersCompletedSelection(roomId: string): boolean {
-  //   const state = this.getStepState(roomId);
-  //   if (!state) return false;
-
-  //   const participants = this.getParticipants(roomId);
-  //   if (!participants) return false;
-
-  //   for (const [userId] of participants) {
-  //     const selections = state.userSelections.get(userId);
-  //     if (!selections || selections.size === 0) {
-  //       return false;
-  //     }
-  //   }
-
-  //   return true;
-  // }
 }

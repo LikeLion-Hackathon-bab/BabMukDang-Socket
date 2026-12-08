@@ -395,14 +395,22 @@ describe('방 저장소 (R2-5, R2-11, R2-12, S3-(4), R2-6)', () => {
 
   it('R2-5: departed 는 스냅샷에 들어가 재시작 뒤에도 유지된다', async () => {
     const snap = new MemoryRoomSnapshotStore();
-    const a = new RoomStoreService(quietLogger as never, serverService, snap);
-    a.isInvitation = false;
+    const a = new RoomStoreService(
+      quietLogger as never,
+      serverService,
+      snap,
+      'announcement:',
+    );
     const ROOM = 'announcement:91';
     seedThree(a, ROOM, ['1', '2', '3']);
     a.leaveRoom(ROOM, '3', false);
     await a.onModuleDestroy();
-    const b = new RoomStoreService(quietLogger as never, serverService, snap);
-    b.isInvitation = false;
+    const b = new RoomStoreService(
+      quietLogger as never,
+      serverService,
+      snap,
+      'announcement:',
+    );
     await b.onApplicationBootstrap();
     seedThree(b, ROOM, ['1', '2', '3']);
     expect(b.canJoin(ROOM, '3')).toBe(false);
@@ -427,8 +435,8 @@ describe('방 저장소 (R2-5, R2-11, R2-12, S3-(4), R2-6)', () => {
       quietLogger as never,
       serverService,
       snap,
+      'announcement:',
     );
-    store.isInvitation = false;
     const ROOM = 'announcement:93';
     seedThree(store, ROOM, ['1']);
     snap.failSaves = 5;
@@ -440,15 +448,23 @@ describe('방 저장소 (R2-5, R2-11, R2-12, S3-(4), R2-6)', () => {
 
   it('S3-(4): 기동 복원이 실패하면 시드·나가기 전에 그 방 키를 읽고, 뒤에서 전체 복원을 다시 한다', async () => {
     const snap = new MemoryRoomSnapshotStore();
-    const a = new RoomStoreService(quietLogger as never, serverService, snap);
-    a.isInvitation = false;
+    const a = new RoomStoreService(
+      quietLogger as never,
+      serverService,
+      snap,
+      'announcement:',
+    );
     seedThree(a, 'announcement:94', ['1', '2', '3']);
     seedThree(a, 'announcement:95', ['4', '5']);
     a.setStage('announcement:94', 'menu');
     await a.onModuleDestroy();
 
-    const b = new RoomStoreService(quietLogger as never, serverService, snap);
-    b.isInvitation = false;
+    const b = new RoomStoreService(
+      quietLogger as never,
+      serverService,
+      snap,
+      'announcement:',
+    );
     b.restoreRetryMs = 150;
     snap.failLoads = 1;
     await b.onApplicationBootstrap();
@@ -468,14 +484,22 @@ describe('방 저장소 (R2-5, R2-11, R2-12, S3-(4), R2-6)', () => {
 
   it('R2-6: finish 스냅샷은 버리지만 끝난 방으로 기억한다', async () => {
     const snap = new MemoryRoomSnapshotStore();
-    const a = new RoomStoreService(quietLogger as never, serverService, snap);
-    a.isInvitation = false;
+    const a = new RoomStoreService(
+      quietLogger as never,
+      serverService,
+      snap,
+      'announcement:',
+    );
     const ROOM = 'announcement:96';
     seedThree(a, ROOM, ['1', '2']);
     a.setStage(ROOM, 'finish');
     snap.data.set(ROOM, serializeRoom(a.getRoom(ROOM)!));
-    const b = new RoomStoreService(quietLogger as never, serverService, snap);
-    b.isInvitation = false;
+    const b = new RoomStoreService(
+      quietLogger as never,
+      serverService,
+      snap,
+      'announcement:',
+    );
     await b.onApplicationBootstrap();
     expect(b.getRoom(ROOM)).toBeUndefined();
     expect(b.isFinished(ROOM, '1')).toBe(true);
