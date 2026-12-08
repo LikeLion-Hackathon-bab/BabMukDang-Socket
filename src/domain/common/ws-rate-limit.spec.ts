@@ -215,6 +215,42 @@ describe('WsRateLimiter', () => {
     expect(s.disconnect).toHaveBeenCalledWith(true);
   });
 
+  it('pick-times 를 초당 50번 10초 보내도 끊지 않는다(밀린 값은 버린 수에 넣지 않는다)', () => {
+    const limiter = make();
+    const s = fakeSocket('s1');
+    limiter.attach(s.socket, () => 'time', logger);
+    for (let i = 0; i < 500; i++) {
+      s.send('pick-times', { times: [`${i}`] });
+      tick(20);
+    }
+    tick(1000);
+    expect(s.disconnect).not.toHaveBeenCalled();
+    expect(s.passed.at(-1)).toEqual(['pick-times', { times: ['499'] }]);
+    expect(s.emit).not.toHaveBeenCalled();
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it('밀린 값이 10초 안에 3000개를 넘으면 끊는다', () => {
+    const limiter = make();
+    const s = fakeSocket('s1');
+    limiter.attach(s.socket, () => 'time', logger);
+    // 20개는 바로 받고, 21번째가 기다린다. 그 뒤로 온 것마다 앞의 값을 밀어낸다
+    for (let i = 0; i < 21 + 3000; i++) s.send('pick-times', { times: [] });
+    expect(s.disconnect).not.toHaveBeenCalled();
+    s.send('pick-times', { times: [] });
+    expect(s.disconnect).toHaveBeenCalledWith(true);
+  });
+
+  it('기본 시계는 벽시계가 아니라 performance.now 다', () => {
+    const limiter = new WsRateLimiter();
+    const spy = jest.spyOn(performance, 'now');
+    const s = fakeSocket('s1');
+    limiter.attach(s.socket, () => 'menu', logger);
+    s.send('pick-menu');
+    expect(spy).toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
   it('안 쓰는 사용자 버킷은 1분 뒤 지운다', () => {
     const limiter = make();
     const a = fakeSocket('a', 'u1');

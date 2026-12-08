@@ -31,6 +31,11 @@ export interface WsRateLimitConfig {
   /** 이 시간 안에 버린 이벤트가 abuseMaxDropped 를 넘으면 연결을 끊는다 */
   abuseWindowMs: number;
   abuseMaxDropped: number;
+  /**
+   * latestOnlyEvents 가 더 새 값에 밀린 수는 따로 센다. 밀린 값은 버린 요청이 아니라 합친 것이라
+   * 사람이 키를 빠르게 눌러도 생긴다. 이 수를 넘을 만큼 보내면 그때 끊는다
+   */
+  abuseMaxSuperseded: number;
 }
 
 export const WS_RATE_LIMIT: WsRateLimitConfig = {
@@ -44,6 +49,8 @@ export const WS_RATE_LIMIT: WsRateLimitConfig = {
   // 키보드 자동 반복(초당 약 30번)을 10초 눌러도 넘지 않는 값. 초당 40번 넘게 계속 보내야 넘는다
   abuseWindowMs: 10_000,
   abuseMaxDropped: 300,
+  // 키를 초당 50번 10초 눌러도 500개다. 초당 300번 넘게 계속 보내야 넘는다
+  abuseMaxSuperseded: 3_000,
 };
 
 export const RATE_LIMITED_MESSAGE =
@@ -97,7 +104,9 @@ export class WsRateLimiter {
 
   constructor(
     readonly config: WsRateLimitConfig = WS_RATE_LIMIT,
-    private readonly now: () => number = Date.now,
+    // 벽시계(Date.now)는 NTP 보정으로 앞뒤로 뛸 수 있다. 앞으로 뛰면 버킷이 한 번에 찬다.
+    // performance.now 는 프로세스 시작부터 늘기만 하는 시계다
+    private readonly now: () => number = () => performance.now(),
   ) {
     this.lastSweep = now();
   }
@@ -123,6 +132,7 @@ export class WsRateLimiter {
     const pending = new Map<string, ReturnType<typeof setTimeout>>();
     let windowStart = this.now();
     let windowDropped = 0;
+    let windowSuperseded = 0;
     let lastNotice = -Infinity;
     let lastLog = -Infinity;
     let unlogged = 0;
@@ -134,11 +144,33 @@ export class WsRateLimiter {
       pending.clear();
     });
 
-    const countDrop = (now: number, event: string) => {
+    const resetWindow = (now: number) => {
       if (now - windowStart >= cfg.abuseWindowMs) {
         windowStart = now;
         windowDropped = 0;
+        windowSuperseded = 0;
       }
+    };
+
+    const disconnectFor = (count: number, what: string) => {
+      if (closed) return;
+      closed = true;
+      logger.warn(
+        `Disconnecting ${socket.id} (user ${userKey}): ${count} events ${what} in ${cfg.abuseWindowMs}ms`,
+      );
+      socket.disconnect(true);
+    };
+
+    /** 더 새 값에 밀린 이벤트. 로그는 남기지 않고 따로 센다 */
+    const countSuperseded = (now: number) => {
+      resetWindow(now);
+      windowSuperseded += 1;
+      if (windowSuperseded > cfg.abuseMaxSuperseded)
+        disconnectFor(windowSuperseded, 'superseded');
+    };
+
+    const countDrop = (now: number, event: string) => {
+      resetWindow(now);
       windowDropped += 1;
       unlogged += 1;
       if (now - lastLog >= cfg.logIntervalMs) {
@@ -148,13 +180,8 @@ export class WsRateLimiter {
         );
         unlogged = 0;
       }
-      if (windowDropped > cfg.abuseMaxDropped && !closed) {
-        closed = true;
-        logger.warn(
-          `Disconnecting ${socket.id} (user ${userKey}): ${windowDropped} events dropped in ${cfg.abuseWindowMs}ms`,
-        );
-        socket.disconnect(true);
-      }
+      if (windowDropped > cfg.abuseMaxDropped)
+        disconnectFor(windowDropped, 'dropped');
     };
 
     /** 받을 수 있으면 토큰을 쓰고 0, 아니면 기다릴 시간 */
@@ -187,7 +214,7 @@ export class WsRateLimiter {
           // 더 새 값이 왔다. 기다리던 값은 처리하지 않는다
           clearTimeout(prev);
           pending.delete(event);
-          countDrop(this.now(), event);
+          countSuperseded(this.now());
           if (closed) return;
         }
         const wait = tryTake(event);
