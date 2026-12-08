@@ -201,15 +201,8 @@ export class RoomHandlers {
       participantCount: this.roomService.getParticipantCount(roomId),
     });
     if (isReady) this.shortenIfLastOne(client.nsp, roomId);
-
-    // 성공 응답
-    // client.emit('ready-state-success', {
-    //   roomId,
-    //   userId: userInfo.userId,
-    //   isReady,
-    //   timestamp: Date.now(),
-    // });
   }
+
   /**
    * 카운트다운·단계 전이 중에는 표·선택 변경을 받지 않는다(S1).
    * 거부했으면 true. 보낸 사람이 화면을 서버 상태로 되돌릴 수 있게 현재 단계 상태를 다시 보낸다.

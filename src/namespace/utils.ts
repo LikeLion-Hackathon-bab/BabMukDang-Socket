@@ -47,9 +47,6 @@ export const verifyToken = (
     }
     return verify;
   } catch {
-    // const errorMessage =
-    //   error instanceof Error ? error.message : 'Unknown error';
-    // logger.error(`Token verification failed: ${errorMessage}`);
     throw new UnauthorizedException('인증이 유효하지 않습니다.');
   }
 };
