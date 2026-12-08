@@ -79,53 +79,12 @@ export class DateService extends BaseService<DateStore> {
     return room.date;
   }
 
-  validateTransition(
-    roomId: string,
-    fromStage: AnnouncementStage | InvitationStage,
-    toStage: AnnouncementStage | InvitationStage,
-  ): boolean {
-    return fromStage === 'date' && toStage === 'time';
-  }
-
   initializeStep(roomId: string): DateStore {
     const room = this.roomStore.getRoom(roomId);
     if (!room) this.throwError('Room not found', roomId);
     const init = this.createInitialState();
     room.date = init;
     return init;
-  }
-
-  resetStep(roomId: string): void {
-    const room = this.roomStore.getRoom(roomId);
-    if (!room) return;
-    room.date = this.createInitialState();
-    this.bumpVersion(roomId);
-  }
-
-  validateStepState(_roomId: string): boolean {
-    void _roomId;
-    // any date strings are acceptable ISO dates in this simplified version
-    return true;
-  }
-
-  validateBusinessRules(
-    _roomId: string,
-    action: string,
-    payload: unknown,
-  ): boolean {
-    switch (action) {
-      case 'PICK_DATES': {
-        if (typeof payload !== 'object' || payload === null) return false;
-        const p = payload as { userId?: unknown; dates?: unknown };
-        if (typeof p.userId !== 'string') return false;
-        if (!Array.isArray(p.dates)) return false;
-        return (p.dates as unknown[]).every(
-          (d): d is string => typeof d === 'string',
-        );
-      }
-      default:
-        return false;
-    }
   }
 
   private createInitialState(): DateStore {
