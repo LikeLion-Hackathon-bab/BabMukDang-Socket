@@ -49,3 +49,23 @@ jobs:
           REDIS_TEST_URL: redis://127.0.0.1:6379
           # NestJS 12 패키지는 ESM 이다. Jest 가 CommonJS 시험에서 require(esm) 하려면 이 옵션이 있어야 한다
           NODE_OPTIONS: --experimental-vm-modules
+
+  # 메뉴 프로필 표(src/domain/menu/data/menu-profile.ts)가 TimeToEat 메뉴 표와 같은지 본다.
+  # PR 에서만 돈다. Spring 표가 먼저 바뀌어도 main push(배포 조건)는 막지 않으려는 것이다
+  menu-profile:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: LikeLion-Hackathon-bab/TimeToEat
+          ref: main
+          path: timetoeat
+          sparse-checkout: src/main/resources/menu
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Spring 메뉴 표와 대조
+        run: node scripts/menu-profile.mjs timetoeat --check
