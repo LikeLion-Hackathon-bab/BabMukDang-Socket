@@ -2,7 +2,6 @@ import {
   IsArray,
   IsBoolean,
   IsNotEmpty,
-  IsObject,
   IsOptional,
   IsString,
 } from 'class-validator';
@@ -76,38 +75,6 @@ export class InvitationRequestDto {
   @IsOptional()
   @IsBoolean()
   authoritative?: boolean;
-}
-export class AnnouncementResultRequestDto {
-  @IsObject()
-  @IsNotEmpty()
-  location: string;
-  @IsString()
-  @IsNotEmpty()
-  meetingDate: string;
-  @IsString()
-  @IsNotEmpty()
-  meetingTime: string;
-  @IsString()
-  @IsNotEmpty()
-  author: {
-    name: string;
-  };
-}
-export class InvitationResultRequestDto {
-  @IsObject()
-  @IsNotEmpty()
-  location: string;
-  @IsString()
-  @IsNotEmpty()
-  meetingDate: string;
-  @IsString()
-  @IsNotEmpty()
-  meetingTime: string;
-  @IsString()
-  @IsNotEmpty()
-  author: {
-    name: string;
-  };
 }
 
 /** Spring → Socket 참여 취소 알림 (contracts/participation-cancel.md §3) */

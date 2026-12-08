@@ -306,29 +306,6 @@ export class RestaurantService extends BaseService<RestaurantStore> {
       message: '식당을 불러오지 못했어요. 잠시 뒤 다시 들어와 주세요.',
     });
   }
-  async resetStep(roomId: string): Promise<void> {
-    const room = this.roomStore.getRoom(roomId);
-    if (room && room.restaurant) {
-      room.restaurant = (await this.createInitialState(roomId)).store;
-      this.roomStore.bump(room);
-      this.logger.log(`Reset restaurant state for room ${roomId}`);
-    }
-  }
-  validateTransition(
-    roomId: string,
-    fromStage: AnnouncementStage | InvitationStage,
-  ): boolean {
-    if (fromStage !== 'restaurant') return false;
-    return true;
-  }
-  validateStepState(roomId: string): boolean {
-    const room = this.roomStore.getRoom(roomId);
-    if (!room || room.stage !== 'restaurant') return false;
-    return true;
-  }
-  validateBusinessRules(): boolean {
-    return true;
-  }
 
   private async createInitialState(roomId: string): Promise<RestaurantView> {
     const list = await this.searchList(roomId);
@@ -414,11 +391,6 @@ export class RestaurantService extends BaseService<RestaurantStore> {
     userId: string,
     restaurantId: string,
   ): boolean {
-    // if (
-    //   !this.validatePickRestaurant(roomId, { restaurantId, userId, isPicking })
-    // ) {
-    //   return false;
-    // }
     const state = this.getStepStateSync(roomId);
     if (!state) return false;
 
@@ -430,64 +402,6 @@ export class RestaurantService extends BaseService<RestaurantStore> {
     );
     return true;
   }
-
-  // /**
-  //  * 정렬 기준을 설정합니다
-  //  */
-  // setSortBy(
-  //   roomId: string,
-  //   sortBy: 'DIST' | 'POPULAR' | 'RATING' | 'PRICE' | 'OPEN_NOW',
-  // ): boolean {
-  //   if (!this.validateSetSortBy({ sortBy })) return false;
-
-  //   this.updateStepState(roomId, (state) => {
-  //     state.sortBy = sortBy;
-  //     state.lastActivity = Date.now();
-  //   });
-
-  //   this.logger.log(`Set sort by to ${sortBy} in room ${roomId}`);
-  //   return true;
-  // }
-
-  // /**
-  //  * 필터를 설정합니다
-  //  */
-  // setFilters(
-  //   roomId: string,
-  //   filters: { categories?: string[]; priceLevels?: number[] },
-  // ): boolean {
-  //   if (
-  //     !this.validateSetFilters({
-  //       categories: filters.categories,
-  //       priceLevels: filters.priceLevels,
-  //     })
-  //   ) {
-  //     return false;
-  //   }
-
-  //   this.updateStepState(roomId, (state) => {
-  //     state.filters = filters;
-  //     state.lastActivity = Date.now();
-  //   });
-
-  //   this.logger.log(`Set filters in room ${roomId}`);
-  //   return true;
-  // }
-
-  // /**
-  //  * 투표 마감 시간을 설정합니다
-  //  */
-  // setVotingDeadline(roomId: string, deadline: number): boolean {
-  //   if (deadline <= Date.now()) return false;
-
-  //   this.updateStepState(roomId, (state) => {
-  //     state.votingDeadline = deadline;
-  //     state.lastActivity = Date.now();
-  //   });
-
-  //   this.logger.log(`Set voting deadline to ${deadline} in room ${roomId}`);
-  //   return true;
-  // }
 
   /** 이름 칸 최대 길이 */
   static readonly NAME_MAX = 40;
