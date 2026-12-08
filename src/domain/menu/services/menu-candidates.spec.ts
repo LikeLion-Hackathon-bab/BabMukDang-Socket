@@ -335,3 +335,120 @@ describe('메뉴 투표 후보: 식사 메뉴와 참여자 취향', () => {
     });
   });
 });
+
+describe('메뉴 투표 후보: 소수 취향도 한 칸(AI3-02)', () => {
+  const KOREAN = '90010001';
+  const WESTERN = '90010004';
+  const korean = [
+    { code: '04017001', label: '된장찌개' },
+    { code: '04013002', label: '갈비탕' },
+    { code: '04013015', label: '설렁탕' },
+    { code: '04013004', label: '곰탕' },
+    { code: '04013014', label: '삼계탕' },
+    { code: '04013023', label: '육개장' },
+    { code: '04019004', label: '순두부찌개' },
+  ];
+  const western = [
+    { code: '02011023', label: '까르보나라' },
+    { code: '02011034', label: '토마토스파게티' },
+  ];
+
+  it('한식·한식·양식이면 양식 메뉴가 적어도 한 칸 오른다', () => {
+    const out = buildMenuBallot([...korean, ...western], [], MENU_BALLOT_SIZE, [
+      { likes: [KOREAN] },
+      { likes: [KOREAN] },
+      { likes: [WESTERN] },
+    ]);
+    expect(out).toHaveLength(MENU_BALLOT_SIZE);
+    expect(out.map((m) => m.label)).toContain('까르보나라');
+    // 맨 뒤 칸 하나만 바꾼다
+    expect(out.slice(0, 5).map((m) => m.label)).toEqual(
+      korean.slice(0, 5).map((m) => m.label),
+    );
+  });
+
+  it('이미 좋아하는 메뉴가 있으면 바꾸지 않는다', () => {
+    const out = buildMenuBallot(
+      [...korean.slice(0, 3), western[0], ...korean.slice(3)],
+      [],
+      MENU_BALLOT_SIZE,
+      [{ likes: [KOREAN] }, { likes: [WESTERN] }],
+    );
+    expect(out.filter((m) => m.label === '까르보나라')).toHaveLength(1);
+    expect(out.map((m) => m.label)).not.toContain('토마토스파게티');
+  });
+
+  it('다른 참여자가 싫어하는 메뉴로는 채우지 않는다', () => {
+    const out = buildMenuBallot([...korean, ...western], [], MENU_BALLOT_SIZE, [
+      { likes: [KOREAN], dislikes: [WESTERN] },
+      { likes: [WESTERN] },
+    ]);
+    expect(out.map((m) => m.label)).not.toContain('까르보나라');
+    expect(out.map((m) => m.label)).not.toContain('토마토스파게티');
+  });
+
+  it('바꾸는 칸은 최대 2칸이고 다른 사람의 하나뿐인 좋아하는 메뉴는 지킨다', () => {
+    const out = buildMenuBallot(
+      [
+        ...korean.slice(0, 6),
+        { code: '01014003', label: '짜장밥' }, // 중식
+        western[0],
+        { code: '01014008', label: '규동' }, // 일식·한식
+      ],
+      [],
+      MENU_BALLOT_SIZE,
+      [
+        { likes: [KOREAN] },
+        { likes: ['90010002'] }, // 중식
+        { likes: [WESTERN] },
+        { customLikes: ['떡볶이'] }, // 후보에 없음
+      ],
+    );
+    const labels = out.map((m) => m.label);
+    expect(labels).toContain('짜장밥');
+    expect(labels).toContain('까르보나라');
+    expect(
+      labels.filter((l) => korean.some((k) => k.label === l)),
+    ).toHaveLength(4);
+  });
+
+  it('식당 종류 메뉴(fitsPlace) 칸은 바꾸지 않는다', () => {
+    const place = korean.slice(0, 6).map((m) => ({ ...m, tier: 0 }));
+    const out = buildMenuBallot(
+      western,
+      [],
+      MENU_BALLOT_SIZE,
+      [{ likes: [KOREAN] }, { likes: [WESTERN] }],
+      place,
+    );
+    expect(out.every((m) => m.fitsPlace)).toBe(true);
+  });
+
+  it('좋아하는 종류를 적지 않은 사람만 있으면 예전과 같다', () => {
+    const out = buildMenuBallot([...korean, ...western], [], MENU_BALLOT_SIZE, [
+      { allergies: [] },
+      {},
+    ]);
+    expect(out.map((m) => m.label)).toEqual(
+      korean.slice(0, 6).map((m) => m.label),
+    );
+  });
+});
+
+describe('메뉴 투표 후보: 모자란 칸 채우기와 취향 1칸', () => {
+  it('이미 올라 있는 메뉴로 취향이 채워진 사람 몫으로는 바꾸지 않는다', () => {
+    const out = buildMenuBallot(
+      [
+        { code: '04013002', label: '갈비탕' },
+        { code: '04013015', label: '설렁탕' },
+        { code: '02011034', label: '토마토스파게티' },
+      ],
+      [],
+      2,
+      [{ likes: ['90010001'] }, { likes: ['90010004'] }],
+      [],
+      [{ code: '02011023', label: '까르보나라' }],
+    );
+    expect(out.map((m) => m.label)).toEqual(['갈비탕', '설렁탕']);
+  });
+});
