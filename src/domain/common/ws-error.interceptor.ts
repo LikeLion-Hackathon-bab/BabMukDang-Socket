@@ -7,17 +7,13 @@ import {
 } from '@nestjs/common';
 import { Observable, EMPTY } from 'rxjs';
 import { catchError } from 'rxjs/operators';
-import { SetMetadata } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { Socket } from 'socket.io';
 import { MESSAGE_METADATA } from '@nestjs/websockets/constants';
 
-export const WS_ERROR_EVENT = 'ws:errorEvent';
 export const WS_SERVER_ERROR_EVENT = 'action-rejected';
 export const WS_SERVER_ERROR_MESSAGE =
   '요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요.';
-export const WsErrorEvent = (event: string) =>
-  SetMetadata(WS_ERROR_EVENT, event);
 @Injectable()
 export class WsErrorInterceptor implements NestInterceptor {
   private readonly logger = new Logger('WsError');

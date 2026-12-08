@@ -283,7 +283,7 @@ describe('#187 다시 고르기 한 번 뒤 자동 결정', () => {
       expect(t.store.getStage(t.roomId)).toBe('date');
       expect(t.changes()[0]).toMatchObject({
         stage: 'date',
-        reason: 'no-common-time',
+        reason: 'no-time-left',
         message: NO_TIME_LEFT_MESSAGE,
       });
       expect(t.changes()[0].autoDecideNext).toBeUndefined();
@@ -421,7 +421,7 @@ describe('#187 autoDecide 단위', () => {
     const late = Date.parse('2026-12-05T14:10:00Z');
     r.final.date = '26. 12. 05';
     expect(checkStageOutcome(r, 'time', late)).toEqual({
-      reason: 'no-common-time',
+      reason: 'no-time-left',
       retryStage: 'date',
       message: NO_TIME_LEFT_MESSAGE,
     });
