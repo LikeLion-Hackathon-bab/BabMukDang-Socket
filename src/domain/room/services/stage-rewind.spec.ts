@@ -54,7 +54,7 @@ function fullRoom(): RoomStore {
       location: { id: 'c1' } as never,
       excludeMenu: [],
       menu: { code: 'm1', label: '국수' },
-      restaurant: { id: 'r1', label: '식당' } as never,
+      restaurant: { id: 'r1', label: '식당' },
     },
     stageRetries: { date: 1, 'location-vote': 1, menu: 1, restaurant: 1 },
   };
