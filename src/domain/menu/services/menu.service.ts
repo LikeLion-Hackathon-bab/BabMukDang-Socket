@@ -369,6 +369,7 @@ export class MenuService extends BaseService<MenuStore> {
         MENU_BALLOT_SIZE - availableMenus.length,
         tastes,
         placeFirst,
+        availableMenus,
       );
       availableMenus = [...availableMenus, ...refill];
     }

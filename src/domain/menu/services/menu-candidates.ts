@@ -146,9 +146,11 @@ export function buildMenuBallot(
   size = MENU_BALLOT_SIZE,
   tastes: MemberTaste[] = [],
   placeFirst: Array<MenuRecommendation & { tier?: number }> = [],
+  // 메뉴판에 이미 올라 있는 메뉴(다시 추천받기에서 모자란 칸만 채울 때). 취향 1칸 확인에 같이 센다
+  already: MenuRecommendation[] = [],
 ): MenuRecommendation[] {
   const pool = rankBallotPool(recommended, excluded, tastes, placeFirst);
-  return guaranteeEachTaste(pool, size, tastes);
+  return guaranteeEachTaste(pool, size, tastes, already);
 }
 
 /** 한 메뉴판에서 소수 취향 몫으로 바꿔 넣을 수 있는 최대 칸 수 */
@@ -175,11 +177,13 @@ function hasLikes(t: MemberTaste): boolean {
  * 점수 합으로만 줄 세우면 한식·한식·양식일 때 양식이 한 칸도 못 올라간다.
  * 빠진 사람 몫으로 뒤 후보 중 아무도 싫어하지 않는 메뉴를 찾아 맨 뒤 칸부터 바꾼다.
  * 다른 사람의 유일한 좋아하는 메뉴와 식당 종류 메뉴(fitsPlace)는 바꾸지 않는다. 최대 MINORITY_TASTE_SLOTS 칸.
+ * 빠진 사람이 셋 이상이면 참여 순서대로 앞의 두 사람 몫만 넣는다(메뉴판 6칸 중 절반 넘게 바꾸지 않기 위해).
  */
 function guaranteeEachTaste(
   pool: MenuRecommendation[],
   size: number,
   tastes: MemberTaste[],
+  already: MenuRecommendation[] = [],
 ): MenuRecommendation[] {
   const out = pool.slice(0, size);
   const rest = pool.slice(size);
@@ -187,7 +191,7 @@ function guaranteeEachTaste(
   let swaps = 0;
   for (const t of wanting) {
     if (swaps >= MINORITY_TASTE_SLOTS) break;
-    if (out.some((m) => likedBy(t, m))) continue;
+    if ([...already, ...out].some((m) => likedBy(t, m))) continue;
     const pick = rest.findIndex(
       (m) =>
         likedBy(t, m) &&
