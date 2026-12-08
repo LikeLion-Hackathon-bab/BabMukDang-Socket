@@ -88,6 +88,8 @@ describe('메뉴 투표 후보 거르기', () => {
     global.fetch = jest.fn((_url: unknown, init?: { body?: string }) => {
       body = JSON.parse(init?.body ?? '{}') as { top_k?: number };
       return Promise.resolve({
+        ok: true,
+        status: 200,
         json: () =>
           Promise.resolve({
             recommendations: [

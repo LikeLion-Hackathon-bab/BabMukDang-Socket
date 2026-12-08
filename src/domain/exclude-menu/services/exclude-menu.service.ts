@@ -13,17 +13,20 @@ export class ExcludeMenuService extends BaseService<ExcludeMenuStore> {
   constructor(readonly roomStore: RoomStoreService) {
     super(roomStore);
     const emitter = this.roomStore.getEventEmitter();
-    emitter.on('request-final-state', ({ roomId, stage }) => {
-      if (stage !== 'exclude-menu') return;
-      const finalExclusions = this.calculateFinalExclusions(roomId);
-      const finalState = this.roomStore.getFinalState(roomId);
-      if (!finalState) return;
-      finalState.excludeMenu = finalExclusions;
-      emitter.emit('final-state-response', {
-        roomId,
-        finalState,
-      });
-    });
+    emitter.on(
+      'request-final-state',
+      ({ roomId, stage }: { roomId: string; stage: InvitationStage }) => {
+        if (stage !== 'exclude-menu') return;
+        const finalExclusions = this.calculateFinalExclusions(roomId);
+        const finalState = this.roomStore.getFinalState(roomId);
+        if (!finalState) return;
+        finalState.excludeMenu = finalExclusions;
+        emitter.emit('final-state-response', {
+          roomId,
+          finalState,
+        });
+      },
+    );
     emitter.on(
       'request-initial-state',
       ({
@@ -38,8 +41,8 @@ export class ExcludeMenuService extends BaseService<ExcludeMenuStore> {
         if (stage !== 'exclude-menu') return;
         this.logger.log(`Initialized exclude-menu state for room ${roomId}`);
         const room = this.roomStore.getRoom(roomId);
-        const recentMenu: Map<string, MenuRecommendation[]> =
-          room?.recentMenu ?? new Map();
+        const recentMenu =
+          room?.recentMenu ?? new Map<string, MenuRecommendation[]>();
         // 다시 들어온 사람도 자기가 뺀 메뉴를 그대로 보도록, 사람마다 '그 사람이 뺀 메뉴'를 함께 보낸다.
         // menu-exclusion-updated 와 같은 기준(뺀 사람)이다
         const exclusions = room?.excludeMenu?.userExclusions;

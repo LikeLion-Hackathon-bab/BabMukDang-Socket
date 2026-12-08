@@ -49,7 +49,9 @@ describe('MenuService request-initial-state', () => {
     const sent: Array<{ initialState: Record<string, unknown> }> = [];
     store
       .getEventEmitter()
-      .on('initial-state-response', (p: never) => sent.push(p));
+      .on('initial-state-response', (p: (typeof sent)[number]) => {
+        sent.push(p);
+      });
     store
       .getEventEmitter()
       .emit('request-initial-state', { roomId, stage: 'menu' });
@@ -96,7 +98,9 @@ describe('MenuService request-initial-state', () => {
       const sent: Array<{ initialState: Record<string, unknown> }> = [];
       store
         .getEventEmitter()
-        .on('initial-state-response', (p: never) => sent.push(p));
+        .on('initial-state-response', (p: (typeof sent)[number]) => {
+          sent.push(p);
+        });
       store
         .getEventEmitter()
         .emit('request-initial-state', { roomId, stage: 'menu' });

@@ -5,7 +5,7 @@ import { MenuRecommendation, MenuStore } from '../types/menu.type';
 import { InvitationStage } from 'src/domain/common/types/stage';
 import { AnnouncementStage } from 'src/domain/common/types/stage';
 import { RoomStoreService } from 'src/domain/room/services/room.service';
-import { MenuRecommendationResponseDto } from '../dto/menu-recommendation.dto';
+import { readRecommendations } from '../dto/menu-recommendation.dto';
 import {
   buildMenuBallot,
   MENU_BALLOT_SIZE,
@@ -320,7 +320,7 @@ export class MenuService extends BaseService<MenuStore> {
     if (participants.size === 0) return [];
     const excludeMenus = this.roomStore.getFinalState(roomId)?.excludeMenu;
     try {
-      const response = (await fetch(
+      const res = await fetch(
         `${process.env.FOOD_RECOMMEND_SERVER}/v1/recommend`,
         {
           method: 'POST',
@@ -334,10 +334,15 @@ export class MenuService extends BaseService<MenuStore> {
           },
           signal: AbortSignal.timeout(this.recommendTimeoutMs),
         },
-      ).then((res) => res.json())) as MenuRecommendationResponseDto;
-      return response.recommendations ?? [];
+      );
+      // 실패 응답 본문(오류 JSON·HTML)을 추천으로 읽지 않는다. 빈 배열이면 기본 메뉴로 채운다
+      if (!res.ok) {
+        this.logger.error(`Menu recommendation failed (${res.status})`);
+        return [];
+      }
+      return readRecommendations(await res.json());
     } catch (error) {
-      this.logger.error(`Error getting menu recommendation: ${error}`);
+      this.logger.error(`Error getting menu recommendation: ${String(error)}`);
       return [];
     }
   }

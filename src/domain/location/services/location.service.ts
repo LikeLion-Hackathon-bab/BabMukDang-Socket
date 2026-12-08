@@ -220,22 +220,6 @@ export class LocationService extends BaseService<LocationStore> {
     return initialState;
   }
 
-  /**
-   * 후보 제거를 검증합니다
-   */
-  private validateRemoveCandidate(roomId: string, payload: any): boolean {
-    if (!payload.candidateId || typeof payload.candidateId !== 'string')
-      return false;
-
-    const state = this.getStepState(roomId);
-    if (!state) return false;
-
-    // 후보가 존재하는지 확인
-    if (!state.candidates.has(payload.candidateId)) return false;
-
-    return true;
-  }
-
   // Set 은 JSON 에서 {} 가 되므로 후보 id 별 userId 배열로 보낸다 (contracts/socket-followups.md)
   private serializeLocationStore(store: LocationStore): {
     candidates: (LocationCandidate & { selectedUsers: Id[] })[];
@@ -321,7 +305,7 @@ export class LocationService extends BaseService<LocationStore> {
     // 동일한 userId가 이미 후보를 2개 추가했다면, 가장 새로운 후보를 삭제하고 새로 들어온 후보로 대체
     if (state) {
       const userCandidates = Array.from(state.candidates.entries()).filter(
-        ([, candidate]: [string, any]) => candidate.userId === userId,
+        ([, candidate]) => candidate.userId === userId,
       );
 
       if (userCandidates.length >= 2) {
@@ -338,7 +322,7 @@ export class LocationService extends BaseService<LocationStore> {
     while (state?.candidates.has(candidateId))
       candidateId = `${Date.now()}-${randomUUID().slice(0, 8)}`;
 
-    const candidate: LocationCandidate & { userId: string } = {
+    const candidate: LocationCandidate = {
       id: candidateId,
       userId,
       label: labelOfRef(ref, this.roomStore.getRoom(roomId)?.locationInitial),
@@ -360,9 +344,9 @@ export class LocationService extends BaseService<LocationStore> {
    * 후보를 제거합니다
    */
   removeCandidate(roomId: string, candidateId: Id): boolean {
-    if (!this.validateRemoveCandidate(roomId, { candidateId })) {
+    // 없는 후보는 지우지 않는다(투표 수·로그가 어긋나지 않게)
+    if (!candidateId || !this.getStepState(roomId)?.candidates.has(candidateId))
       return false;
-    }
 
     this.updateStepState(roomId, (state) => {
       state.candidates.delete(candidateId);
