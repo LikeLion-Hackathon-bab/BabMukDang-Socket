@@ -14,6 +14,11 @@ import type {
 } from 'src/domain/menu/types/menu.type';
 import { Id } from 'src/domain/common/types';
 import { WsLogger } from 'src/domain/common/logger/ws-logger.service';
+import {
+  clearForMenuReroll,
+  clearForRecoordinate,
+  unreadyAll,
+} from './stage-rewind';
 import { FinalState, RoomStore } from '../types/room.type';
 import {
   AnnouncementStage,
@@ -668,12 +673,8 @@ export class RoomStoreService
 
   // ===== 재조율 =====
   /**
-   * 확정 전에 앞 단계 하나로 돌아간다. 그 단계와 그 단계에 기대는 뒤 단계의 선택·확정값만 지운다.
-   * - 날짜: 날짜 선택, 시간 선택·확정 (시간은 날짜에 기댄다)
-   * - 장소 투표: 장소 표·확정, 식당 후보·선택 (식당은 장소 근처에서 찾는다)
-   * - 메뉴 제외: 제외·확정, 메뉴판·표, 식당
-   * - 메뉴: 메뉴 표·확정, 식당
-   * 장소 후보처럼 다시 쓸 수 있는 것은 남긴다. 모두의 준비는 풀린다(이전 동의 무효).
+   * 확정 전에 앞 단계 하나로 돌아간다. 지우는 규칙은 stage-rewind.ts clearForRecoordinate.
+   * 모두의 준비는 풀린다(이전 동의 무효).
    * order 는 그 방 종류의 단계 순서(AnnouncementStageMap 등)다.
    */
   recoordinate(
@@ -710,46 +711,7 @@ export class RoomStoreService
     )
       return 'user-limit';
 
-    const f = room.final;
-    const clearRestaurant = () => {
-      room.restaurant = undefined;
-      f.restaurant = undefined;
-    };
-    const clearMenu = () => {
-      room.menu = undefined;
-      f.menu = undefined;
-      // 못 먹는 메뉴부터 다시 고르면 메뉴판도 처음부터 만든다
-      room.menuShown = undefined;
-    };
-    switch (target) {
-      case 'date':
-        room.date?.pickedByUser.clear();
-        room.time = undefined;
-        f.date = '';
-        f.time = '';
-        break;
-      case 'location-vote':
-        room.location?.votes.forEach((set) => set.clear());
-        f.location = undefined;
-        clearRestaurant();
-        break;
-      case 'exclude-menu':
-        room.excludeMenu?.userExclusions.clear();
-        f.excludeMenu = undefined;
-        clearMenu();
-        clearRestaurant();
-        break;
-      case 'menu':
-        room.menu?.menuPerUserSelections.forEach((set) => set.clear());
-        f.menu = undefined;
-        clearRestaurant();
-        break;
-    }
-    // 직접 앞 단계로 돌아가면 그 단계부터는 다시 고르기를 새로 한 번 준다(#187)
-    if (room.stageRetries)
-      for (const stage of Object.keys(room.stageRetries))
-        if ((order[stage] ?? 0) >= order[target])
-          delete room.stageRetries[stage];
+    clearForRecoordinate(room, target, order);
     room.stage = target as AnnouncementStage | InvitationStage;
     room.recoordinations = (room.recoordinations ?? 0) + 1;
     if (userId !== undefined)
@@ -757,7 +719,7 @@ export class RoomStoreService
         ...byUser,
         [String(userId)]: (byUser[String(userId)] ?? 0) + 1,
       };
-    for (const p of room.participants.values()) p.ready = false;
+    unreadyAll(room);
     this.bump(room);
     this.logger.log(`Room ${roomId} recoordinated back to ${target}`);
     return 'ok';
@@ -770,8 +732,7 @@ export class RoomStoreService
   }
 
   /**
-   * AI 메뉴 다시 추천받기(#155). 지금 메뉴판을 기억해 두고 메뉴 상태를 비운다.
-   * 새 메뉴판은 메뉴 화면이 초기 상태를 다시 요청할 때 만든다(앞에 보인 메뉴는 뺀다).
+   * AI 메뉴 다시 추천받기(#155). 지금 메뉴판을 기억해 두고 메뉴 상태를 비운다(stage-rewind.ts).
    * 모두의 메뉴 선택과 준비가 풀린다.
    */
   rerollMenu(roomId: Id): 'ok' | 'no-room' | 'not-menu' | 'locked' | 'limit' {
@@ -780,18 +741,9 @@ export class RoomStoreService
     if (room.stage !== 'menu' || !room.menu) return 'not-menu';
     if (this.isLocked(roomId)) return 'locked';
     if ((room.menuRerolls ?? 0) >= this.menuRerollMax) return 'limit';
-    const seen = new Map(
-      (room.menuShown ?? []).map((m) => [m.code, m] as const),
-    );
-    for (const m of room.menu.availableMenus)
-      seen.set(m.code, { code: m.code, label: m.label });
-    room.menuShown = Array.from(seen.values());
-    room.menu = undefined;
-    room.final.menu = undefined;
+    clearForMenuReroll(room);
     room.menuRerolls = (room.menuRerolls ?? 0) + 1;
-    // 새 메뉴판이면 다시 고르기를 새로 한 번 준다(#187)
-    if (room.stageRetries) delete room.stageRetries.menu;
-    for (const p of room.participants.values()) p.ready = false;
+    unreadyAll(room);
     this.bump(room);
     this.logger.log(`Room ${roomId} rerolled menu (${room.menuRerolls})`);
     return 'ok';
