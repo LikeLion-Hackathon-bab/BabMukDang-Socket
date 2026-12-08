@@ -1,5 +1,6 @@
 import type { MemberTaste, MenuRecommendation } from '../types/menu.type';
-import { MENU_PROFILE } from '../data/menu-profile';
+import { MENU_PROFILE, type MenuProfile } from '../data/menu-profile';
+import { EXTRA_MENU_PROFILE } from '../data/extra-menu-profile';
 
 /** 투표에 올리는 메뉴 수 */
 export const MENU_BALLOT_SIZE = 6;
@@ -58,6 +59,11 @@ export const FALLBACK_MENUS: MenuRecommendation[] = [
   { code: '01015003', label: '소고기국밥' },
 ];
 
+/** 메뉴 프로필. 추천 AI 메뉴(MENU_PROFILE)와 새 메뉴(9로 시작, EXTRA_MENU_PROFILE)를 함께 본다. 없으면 undefined */
+export function profileOf(code: string): MenuProfile | undefined {
+  return MENU_PROFILE[code] ?? EXTRA_MENU_PROFILE[code];
+}
+
 /** 음식으로 투표에 올릴 수 있는 후보인가. label 이 없거나 code 와 같으면(이름 없는 코드) 뺀다 */
 export function isBallotMenu(
   m: Partial<MenuRecommendation> | undefined,
@@ -76,7 +82,7 @@ export function isBallotMenu(
  * 프로필에 없는 코드(새로 생긴 메뉴)는 막지 않는다. 알레르기 확인은 blockedByAllergy 가 따로 한다.
  */
 export function isMealMenu(code: string): boolean {
-  const p = MENU_PROFILE[code];
+  const p = profileOf(code);
   return !p || p.m === 1;
 }
 
@@ -85,11 +91,17 @@ export function blockedByAllergy(
   m: MenuRecommendation,
   tastes: MemberTaste[],
 ): boolean {
-  const p = MENU_PROFILE[m.code];
+  const p = profileOf(m.code);
+  // 새 메뉴 중 알레르기 칸이 없는 줄은 Spring 처럼 직접 입력한 알레르기까지 보고 막는다
+  const extra = EXTRA_MENU_PROFILE[m.code];
+  const unknownExtra = !!extra && !extra.allergyKnown;
   return tastes.some(
     (t) =>
       // 재료 정보가 없는 메뉴는 확인할 수 없다. 알레르기를 등록한 사람이 있으면 올리지 않는다(#97)
       (!p && (t.allergies ?? []).length > 0) ||
+      (unknownExtra &&
+        ((t.allergies ?? []).length > 0 ||
+          (t.customAllergies ?? []).some((w) => w.trim().length > 0))) ||
       (p && (t.allergies ?? []).some((a) => p.a.includes(a))) ||
       (t.customAllergies ?? []).some(
         (w) => w.trim().length > 0 && m.label.includes(w.trim()),
@@ -110,7 +122,7 @@ export function tasteScore(
   tastes: MemberTaste[],
   label = '',
 ): number {
-  const p = MENU_PROFILE[code];
+  const p = profileOf(code);
   const name = label.trim();
   const inName = (words: string[] | undefined) =>
     name.length > 0 &&
@@ -158,7 +170,7 @@ export const MINORITY_TASTE_SLOTS = 2;
 
 /** 이 사람이 좋아한다고 한 종류(또는 직접 입력한 음식 이름)에 맞는 메뉴인가 */
 export function likedBy(t: MemberTaste, m: MenuRecommendation): boolean {
-  const p = MENU_PROFILE[m.code];
+  const p = profileOf(m.code);
   if (p && (t.likes ?? []).some((c) => p.c.includes(c))) return true;
   return (t.customLikes ?? []).some(
     (w) => w.trim().length >= MIN_NAME_MATCH && m.label.includes(w.trim()),

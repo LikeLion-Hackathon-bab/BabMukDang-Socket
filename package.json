@@ -17,7 +17,6 @@
     "test:watch": "node --experimental-vm-modules node_modules/.bin/jest --watch",
     "test:cov": "node --experimental-vm-modules node_modules/.bin/jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
-    "test:e2e": "node --experimental-vm-modules node_modules/.bin/jest --config ./test/jest-e2e.json",
     "menu:sync": "node scripts/menu-profile.mjs",
     "menu:check": "node scripts/menu-profile.mjs --check"
   },

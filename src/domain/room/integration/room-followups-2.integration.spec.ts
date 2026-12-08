@@ -132,14 +132,22 @@ describe('FU-3 Redis 가 응답을 멈추면', () => {
 describe('복원 불확실 중 키도 못 읽을 때 (FU-4, FU-5, FU-6, FU-7)', () => {
   async function restarted() {
     const snap = new MemoryRoomSnapshotStore();
-    const a = new RoomStoreService(quiet as never, serverService, snap);
-    a.isInvitation = false;
+    const a = new RoomStoreService(
+      quiet as never,
+      serverService,
+      snap,
+      'announcement:',
+    );
     seed(a, 'announcement:300', ['1', '2', '3']);
     a.setStage('announcement:300', 'menu');
     seed(a, 'announcement:301', ['4', '5']);
     await a.onModuleDestroy();
-    const b = new RoomStoreService(quiet as never, serverService, snap);
-    b.isInvitation = false;
+    const b = new RoomStoreService(
+      quiet as never,
+      serverService,
+      snap,
+      'announcement:',
+    );
     b.restoreRetryMs = 100;
     snap.failLoads = 1;
     await b.onApplicationBootstrap();

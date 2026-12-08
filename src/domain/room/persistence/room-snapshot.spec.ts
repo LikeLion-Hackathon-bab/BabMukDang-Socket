@@ -11,9 +11,12 @@ const logger = { log: () => {}, error: () => {}, warn: () => {} } as never;
 const flush = () => new Promise<void>((r) => setImmediate(r));
 
 function makeStore(snap: MemoryRoomSnapshotStore, invitation = false) {
-  const s = new RoomStoreService(logger, {} as never, snap);
-  s.isInvitation = invitation;
-  return s;
+  return new RoomStoreService(
+    logger,
+    {} as never,
+    snap,
+    invitation ? 'invitation:' : 'announcement:',
+  );
 }
 
 describe('방 상태 스냅샷', () => {
