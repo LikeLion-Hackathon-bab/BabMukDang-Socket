@@ -88,6 +88,10 @@ export function toDissolveReason(value: unknown): DissolveReason {
  */
 export const READY_COUNTDOWN_MS = 2000;
 
+/** namespace 모듈이 방 저장소에 주는 스냅샷 키 접두어 토큰 */
+export const ROOM_NAMESPACE_PREFIX = 'ROOM_NAMESPACE_PREFIX';
+export type RoomNamespacePrefix = 'announcement:' | 'invitation:';
+
 @Injectable()
 export class RoomStoreService
   implements OnApplicationBootstrap, OnModuleDestroy
@@ -144,7 +148,6 @@ export class RoomStoreService
    * 입장 API 가 DB 를 읽은 직후 그 사람이 나가면, 늦게 도착한 권위 시드가 옛 명단을 담고 있다.
    */
   departedWindowMs = 10_000;
-  isInvitation: boolean;
   /** 방별 지금 연결된 소켓 수와 마지막 연결·끊김 시각(메모리만, 스냅샷에 넣지 않는다) */
   private readonly connections = new Map<Id, number>();
   private readonly lastSeen = new Map<Id, number>();
@@ -201,6 +204,10 @@ export class RoomStoreService
     @Optional()
     @Inject(ROOM_SNAPSHOT_STORE)
     private readonly snapshots?: RoomSnapshotStore,
+    /** 이 저장소의 방 id 접두어. namespace 모듈이 넣는다. 없으면 재시작 때 스냅샷을 복원하지 않는다 */
+    @Optional()
+    @Inject(ROOM_NAMESPACE_PREFIX)
+    readonly namespacePrefix?: RoomNamespacePrefix,
   ) {
     // 단계별 최종값은 bump 없이 final 에 기록되므로 응답 시점에도 저장한다
     this.eventEmitter.on('final-state-response', ({ roomId }: { roomId: Id }) =>
@@ -209,11 +216,6 @@ export class RoomStoreService
   }
 
   // ===== 스냅샷 영속화 =====
-  private get namespacePrefix(): string | undefined {
-    if (this.isInvitation === true) return 'invitation:';
-    if (this.isInvitation === false) return 'announcement:';
-    return undefined;
-  }
 
   /** 앱이 연결을 받기 전에(listen 전) 저장된 방 상태를 되살린다 */
   async onApplicationBootstrap(): Promise<void> {
