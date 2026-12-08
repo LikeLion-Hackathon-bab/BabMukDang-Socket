@@ -14,20 +14,10 @@ import type { ReadyStateDto } from '../dto/request.dto';
 import { FinalState } from '../types/room.type';
 import {
   classifySaveError,
-  MeetingSaveError,
   type MeetingSaveFailReason,
-  INVITATION_ROOM_ID,
   RoomClosedError,
   ServerService,
 } from '../services/server.service';
-import { toKstOffsetDateTime } from '../services/meeting-time';
-import {
-  adoptLocation,
-  adoptMeetingAt,
-  adoptRestaurant,
-  pinSent,
-  snapshotSent,
-} from '../services/meeting-result';
 import { rejectAction } from 'src/domain/common/ws-payload';
 import {
   checkStageOutcome,
@@ -43,13 +33,7 @@ import {
   type StageRetry,
 } from '../services/stage-outcome';
 import { finalRestaurantOf } from 'src/domain/restaurant/services/restaurant.service';
-
-/** Spring 결과 저장이 받는 이름(앞뒤 공백 제외 1–255자). 아니면 undefined */
-export function validName(v: unknown): string | undefined {
-  if (typeof v !== 'string') return undefined;
-  const t = v.trim();
-  return t.length >= 1 && t.length <= 255 ? t : undefined;
-}
+import { MeetingResultSaver } from '../services/meeting-result.saver';
 
 /** meeting-save-failed 의 사용자 안내 문구 */
 const SAVE_FAIL_MESSAGE: Record<MeetingSaveFailReason, string> = {
@@ -140,11 +124,16 @@ const REROLL_FAIL_MESSAGE: Record<
 
 @Injectable()
 export class RoomHandlers {
+  /** finish 로 넘어가기 전 Spring 결과 저장 */
+  private readonly results: MeetingResultSaver;
+
   constructor(
     private readonly logger: WsLogger,
     private readonly roomService: RoomStoreService,
-    private readonly serverService: ServerService,
-  ) {}
+    serverService: ServerService,
+  ) {
+    this.results = new MeetingResultSaver(roomService, serverService, logger);
+  }
 
   /** ready-state-changed 값. reset 이면 모두의 준비가 풀린 직후라 0 으로 보낸다 */
   private readyState(roomId: string, reset = false) {
@@ -707,7 +696,7 @@ export class RoomHandlers {
       server,
       'announcement:',
       AnnouncementStageMap,
-      (roomId) => this.persistAnnouncementResult(server, roomId),
+      (roomId) => this.results.saveAnnouncement(server, roomId),
     );
   }
 
@@ -716,7 +705,7 @@ export class RoomHandlers {
       server,
       'invitation:',
       InvitationStageMap,
-      (roomId) => this.persistInvitationResult(server, roomId),
+      (roomId) => this.results.saveInvitation(server, roomId),
     );
   }
 
@@ -983,110 +972,5 @@ export class RoomHandlers {
     this.logger.log(
       `Room ${roomId} stays for re-selection at ${retry.retryStage} (${retry.reason} at ${stage})`,
     );
-  }
-
-  private async persistAnnouncementResult(server: Server, roomId: string) {
-    const final = this.roomService.getFinalState(roomId);
-    const restaurant = validName(final?.restaurant?.label);
-    if (!final || !restaurant)
-      throw new MeetingSaveError(
-        'incomplete',
-        'A confirmed restaurant is required',
-      );
-    const room = this.roomService.getRoom(roomId);
-    const sent = snapshotSent(final, ['restaurant']);
-    const stored = await this.serverService.saveConfirmedRestaurant(
-      roomId.slice('announcement:'.length),
-      restaurant,
-      final.restaurant?.ref,
-    );
-    // 기다리는 동안 해산·재시드됐으면 옛 값(409 채택값 포함)을 새 방에 방송하지 않는다(재리뷰 R2-1)
-    if (this.roomService.getRoom(roomId) !== room) return;
-    // 보낸 값으로 고정한다. 기다리는 동안 바뀌었으면 Spring 에 저장된 값으로 되돌려 알린다(S1)
-    const drifted = pinSent(final, sent);
-    if (
-      stored?.restaurant &&
-      adoptRestaurant(final, stored.restaurant, stored.restaurantRef)
-    ) {
-      this.logger.log(
-        `Room ${roomId} adopted stored restaurant from Spring (409)`,
-      );
-      server
-        .to(roomId)
-        .emit('final-state-response', { roomId, finalState: final });
-    } else if (drifted) {
-      server
-        .to(roomId)
-        .emit('final-state-response', { roomId, finalState: final });
-    }
-  }
-
-  private async persistInvitationResult(server: Server, roomId: string) {
-    const id = roomId.slice('invitation:'.length);
-    // 숫자(1:1)나 g+숫자(그룹)가 아닌 초대 id 는 Spring 에 보내도 404/400 이다. 방을 닫는다
-    if (!INVITATION_ROOM_ID.test(id))
-      throw new RoomClosedError(`Invalid invitation id ${id}`, 400);
-    const final = this.roomService.getFinalState(roomId);
-    const meetingAt = toKstOffsetDateTime(final?.date, final?.time);
-    // Spring 은 1–255자만 받는다(400 → 방 닫힘). 보내기 전에 걸러 incomplete 로 다시 고르게 한다(FU-8)
-    const location = validName(final?.location?.label);
-    const restaurant = validName(final?.restaurant?.label);
-    if (!final || !meetingAt || !location || !restaurant)
-      throw new MeetingSaveError(
-        'incomplete',
-        `Invitation result is incomplete (meetingAt=${meetingAt}, location=${location}, restaurant=${restaurant})`,
-      );
-    const room = this.roomService.getRoom(roomId);
-    const sent = snapshotSent(final, [
-      'date',
-      'time',
-      'location',
-      'restaurant',
-    ]);
-    const stored = await this.serverService.saveInvitationResult(id, {
-      meetingAt,
-      location,
-      restaurant,
-      ...(final.location?.ref && { locationRef: final.location.ref }),
-      ...(final.restaurant?.ref && { restaurantRef: final.restaurant.ref }),
-    });
-    if (this.roomService.getRoom(roomId) !== room) return;
-    // 보낸 값으로 고정한다(S1)
-    let changed = pinSent(final, sent);
-    if (!stored) {
-      if (changed)
-        server
-          .to(roomId)
-          .emit('final-state-response', { roomId, finalState: final });
-      return;
-    }
-    if (stored.restaurant)
-      changed =
-        adoptRestaurant(final, stored.restaurant, stored.restaurantRef) ||
-        changed;
-    if (stored.location)
-      changed =
-        adoptLocation(
-          final,
-          stored.location,
-          stored.locationRef,
-          room?.location?.candidates.values(),
-        ) || changed;
-    if (
-      stored.meetingAt &&
-      Date.parse(stored.meetingAt) !== Date.parse(meetingAt)
-    )
-      changed =
-        adoptMeetingAt(
-          final,
-          stored.meetingAt,
-          Array.from(room?.time?.pickedByUser.values() ?? []).flat(),
-        ) || changed;
-    if (changed) {
-      this.logger.log(`Room ${roomId} adopted stored result from Spring (409)`);
-      server
-        .to(roomId)
-        .emit('final-state-response', { roomId, finalState: final });
-    }
   }
 }
