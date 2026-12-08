@@ -139,15 +139,6 @@ export class ExcludeMenuService extends BaseService<ExcludeMenuStore> {
     userId: Id,
     itemId: MenuRecommendation,
   ): boolean {
-    // TODO: 제외 카테고리 검증 로직 추가
-    // if (
-    //   !this.validateSetUserExclusions(roomId, {
-    //     userId,
-    //     exclusions,
-    //   })
-    // ) {
-    //   return false;
-    // }
     const userExclusions = this.getUserExclusions(roomId, userId);
 
     if (userExclusions.has(itemId.code)) {
@@ -199,15 +190,6 @@ export class ExcludeMenuService extends BaseService<ExcludeMenuStore> {
     return exclusions;
   }
 
-  getAllUserExclusions(
-    roomId: string,
-  ): Map<Id, Map<MenuCode, MenuRecommendation>> {
-    const state = this.getStepState(roomId);
-    if (!state) return new Map();
-
-    return state.userExclusions;
-  }
-
   getAllUserExclusionsSerialized(roomId: string): {
     userId: string;
     exclusions: MenuRecommendation[];
@@ -224,54 +206,6 @@ export class ExcludeMenuService extends BaseService<ExcludeMenuStore> {
     return serializedUserExclusions;
   }
 
-  /**
-   * 제외 카테고리를 추가합니다
-   */
-  // addExclusionCategory(roomId: string, category: UserMenuCategory): boolean {
-  //   if (!category) {
-  //     return false;
-  //   }
-
-  //   this.updateStepState(roomId, (state) => {
-  //     if (!state.availableCategories.includes(category)) {
-  //       state.availableCategories.push(category);
-  //     }
-  //   });
-
-  //   this.logger.log(
-  //     `Added exclusion category: ${category.name} in room ${roomId}`,
-  //   );
-  //   return true;
-  // }
-
-  /**
-   * 제외 카테고리를 제거합니다
-   */
-  // removeExclusionCategory(roomId: string, category: UserMenuCategory): boolean {
-  //   this.updateStepState(roomId, (state) => {
-  //     const index = state.availableCategories.indexOf(category);
-  //     if (index > -1) {
-  //       state.availableCategories.splice(index, 1);
-
-  //       // 사용자 제외 설정에서도 제거
-  //       for (const exclusions of state.userExclusions.values()) {
-  //         exclusions.delete(category);
-  //       }
-
-  //       // 최종 제외에서도 제거
-  //       state.finalExclusions.delete(category);
-
-  //       // 최종 제외 재계산
-  //       this.recalculateFinalExclusions(state);
-  //     }
-  //   });
-
-  //   this.logger.log(
-  //     `Removed exclusion category: ${category} in room ${roomId}`,
-  //   );
-  //   return true;
-  // }
-
   calculateFinalExclusions(roomId: string): MenuRecommendation[] {
     const state = this.getStepState(roomId);
     if (!state) return [];
@@ -286,21 +220,5 @@ export class ExcludeMenuService extends BaseService<ExcludeMenuStore> {
       }
     }
     return Array.from(finalExclusions.values());
-  }
-
-  /**
-   * 최대 제외 수를 설정합니다
-   */
-  setMaxExclusionsPerUser(roomId: string, maxCount: number): boolean {
-    if (maxCount < 0 || maxCount > 10) return false;
-
-    this.updateStepState(roomId, (state) => {
-      state.maxExclusionsPerUser = maxCount;
-    });
-
-    this.logger.log(
-      `Set max exclusions per user to ${maxCount} in room ${roomId}`,
-    );
-    return true;
   }
 }

@@ -10,7 +10,12 @@ import type { MenuRecommendation } from 'src/domain/menu/types/menu.type';
  * 기존 stage-changed 이벤트에 reason·message 필드를 더해 알린다(하위 호환).
  */
 export type StageRetryReason =
-  'tie' | 'no-votes' | 'no-candidates' | 'no-common-date' | 'no-common-time';
+  | 'tie'
+  | 'no-votes'
+  | 'no-candidates'
+  | 'no-common-date'
+  | 'no-common-time'
+  | 'no-time-left';
 
 export interface StageRetry {
   reason: StageRetryReason;
@@ -24,11 +29,12 @@ export const STAGE_RETRY_MESSAGES: Record<StageRetryReason, string> = {
   'no-candidates': '아직 장소 후보가 없어요. 장소를 하나 이상 넣어 주세요.',
   'no-common-date': '모두가 가능한 날짜가 없어요. 날짜를 다시 정할게요.',
   'no-common-time': '모두가 가능한 시간대가 없어요. 날짜를 다시 정할게요.',
+  // 정한 날짜에 남은 시간이 없을 때(오늘 밤 늦게·지난 날). 모르는 reason 이면 Client 는 이 문구를 그대로 띄운다
+  'no-time-left':
+    '정한 날짜에는 이제 고를 수 있는 시간이 없어요. 날짜를 다시 정할게요.',
 };
 
-/** 정한 날짜에 남은 시간이 없을 때(오늘 밤 늦게·지난 날) */
-export const NO_TIME_LEFT_MESSAGE =
-  '정한 날짜에는 이제 고를 수 있는 시간이 없어요. 날짜를 다시 정할게요.';
+export const NO_TIME_LEFT_MESSAGE = STAGE_RETRY_MESSAGES['no-time-left'];
 
 /** 최다 득표가 1표 이상이고 둘 이상 후보가 같으면 동점 */
 export function isTie(counts: number[]): boolean {
@@ -108,8 +114,7 @@ export function checkStageOutcome(
     case 'time':
       if (room.final.time) return undefined;
       // 정한 날짜에 남은 시간이 없으면 시간을 다시 골라도 정할 수 없다. 날짜로 돌아간다
-      if (!pickTime(room, nowMs))
-        return retry('no-common-time', 'date', NO_TIME_LEFT_MESSAGE);
+      if (!pickTime(room, nowMs)) return retry('no-time-left', 'date');
       // 아무도 고르지 않았으면 날짜로 돌아가지 않고 시간을 다시 고른다
       return hasPicks(room.time?.pickedByUser)
         ? retry('no-common-time', 'date')

@@ -83,14 +83,22 @@ export const validMenuItem = (
 export const validPlaceRef = (payload: unknown): PlaceRef | null =>
   parsePlaceRef(field(payload, 'ref')) ?? null;
 
-/** 다른 action-rejected 와 같은 {reason, stage, message} 모양으로 보낸 사람에게만 알린다 */
+/** 보낸 사람에게만 action-rejected {reason, stage, message} 를 보낸다. 모든 거절은 이 모양이다 */
+export const rejectAction = (
+  client: Pick<Socket, 'emit'>,
+  reason: string,
+  stage: string | undefined,
+  message: string,
+) => {
+  client.emit('action-rejected', { reason, stage, message });
+};
+
+/** 값이 올바르지 않을 때의 거절(reason: invalid) */
 export const rejectInvalid = (
   client: Socket,
   stage: string | undefined,
   message = '보낸 값이 올바르지 않아요. 다시 시도해 주세요.',
-) => {
-  client.emit('action-rejected', { reason: 'invalid', stage, message });
-};
+) => rejectAction(client, 'invalid', stage, message);
 
 /** 화면이 같이 보낸 단계 번호(stageSeq). 0 이상 정수가 아니면 undefined(옛 화면처럼 본다) */
 export const seqOf = (payload: unknown): number | undefined => {

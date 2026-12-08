@@ -361,10 +361,6 @@ export class LocationService extends BaseService<LocationStore> {
    * 유저가 투표했던 후보를 삭제하고, 다시 투표합니다
    */
   voteCandidate(roomId: string, candidateId: Id, userId: Id): boolean {
-    // if (!this.validateVoteCandidate(roomId, { candidateId, userId })) {
-    //   return false;
-    // }
-
     // 현재 투표한 후보를 삭제합니다
     this.unvoteCandidate(roomId, userId);
     this.updateStepState(roomId, (state) => {
@@ -403,23 +399,6 @@ export class LocationService extends BaseService<LocationStore> {
   }
 
   /**
-   * 특정 후보를 가져옵니다
-   */
-  getCandidate(roomId: string, candidateId: Id): LocationCandidate | undefined {
-    const state = this.getStepState(roomId);
-    return state?.candidates.get(candidateId);
-  }
-
-  /**
-   * 후보의 투표 수를 가져옵니다
-   */
-  getCandidateVoteCount(roomId: string, candidateId: Id): number {
-    const state = this.getStepState(roomId);
-    const votes = state?.votes.get(candidateId);
-    return votes ? votes.size : 0;
-  }
-
-  /**
    * 최종 후보를 계산합니다
    */
   calculateFinalLocation(roomId: string): LocationCandidate | undefined {
@@ -437,67 +416,6 @@ export class LocationService extends BaseService<LocationStore> {
       }
     });
     return finalLocation;
-  }
-
-  /**
-   * 사용자가 특정 후보에 투표했는지 확인합니다
-   */
-  hasUserVoted(roomId: string, candidateId: Id, userId: Id): boolean {
-    const state = this.getStepState(roomId);
-    const votes = state?.votes.get(candidateId);
-    return votes ? votes.has(userId) : false;
-  }
-
-  /**
-   * 최대 후보 수를 설정합니다
-   */
-  setMaxCandidates(roomId: string, maxCandidates: number): boolean {
-    if (maxCandidates < 1 || maxCandidates > 50) {
-      return false;
-    }
-
-    this.updateStepState(roomId, (state) => {
-      state.maxCandidates = maxCandidates;
-    });
-
-    this.logger.log(
-      `Set max candidates to ${maxCandidates} for room ${roomId}`,
-    );
-    return true;
-  }
-
-  /**
-   * 후보의 투표자 목록을 가져옵니다
-   */
-  getCandidateVoters(roomId: string, candidateId: Id): Id[] {
-    const state = this.getStepState(roomId);
-    const votes = state?.votes.get(candidateId);
-    return votes ? Array.from(votes) : [];
-  }
-
-  /**
-   * 사용자가 투표한 후보들을 가져옵니다
-   */
-  getUserVotes(roomId: string, userId: Id): Id[] {
-    const state = this.getStepState(roomId);
-    if (!state) return [];
-
-    const userVotes: Id[] = [];
-    state.votes.forEach((votes, candidateId) => {
-      if (votes.has(userId)) {
-        userVotes.push(candidateId);
-      }
-    });
-
-    return userVotes;
-  }
-
-  /**
-   *  투표 상태를 가져옵니다
-   */
-  getVoteStates(roomId: string): Map<Id, Set<Id>> {
-    const state = this.getStepState(roomId);
-    return state?.votes ?? new Map<Id, Set<Id>>();
   }
 
   getSerializedVoteStates(roomId: string): Record<Id, Id[]> {

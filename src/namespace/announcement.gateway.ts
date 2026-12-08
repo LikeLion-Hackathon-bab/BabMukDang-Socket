@@ -92,9 +92,7 @@ export class AnnouncementGateway
     private readonly room: RoomHandlers,
     private readonly rateLimiter: WsRateLimiter,
     private readonly memberStatus: MemberStatusChecker,
-  ) {
-    this.roomService.isInvitation = false;
-  }
+  ) {}
 
   @WebSocketServer()
   server: Server;

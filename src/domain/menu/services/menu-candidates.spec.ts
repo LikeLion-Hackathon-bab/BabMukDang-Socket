@@ -1,14 +1,16 @@
 import { RoomStoreService } from 'src/domain/room/services/room.service';
 import { MenuService } from './menu.service';
 import {
+  blockedByAllergy,
   buildMenuBallot,
   FALLBACK_MENUS,
   isBallotMenu,
   MENU_BALLOT_SIZE,
+  profileOf,
   tasteScore,
 } from './menu-candidates';
 import { placeMenus } from '../data/place-menu';
-import { MENU_PROFILE } from '../data/menu-profile';
+import { EXTRA_MENU_PROFILE } from '../data/extra-menu-profile';
 
 const food = (n: number) =>
   Array.from({ length: n }, (_, i) => ({
@@ -313,7 +315,7 @@ describe('메뉴 투표 후보: 식사 메뉴와 참여자 취향', () => {
       const labels = out.map((m) => m.label);
       expect(labels).not.toContain('모둠초밥');
       for (const m of out)
-        expect(MENU_PROFILE[m.code]?.a ?? []).not.toContain('90020010');
+        expect(profileOf(m.code)?.a ?? []).not.toContain('90020010');
       expect(labels[0]).toContain('새우');
     });
 
@@ -452,5 +454,58 @@ describe('메뉴 투표 후보: 모자란 칸 채우기와 취향 1칸', () => {
       [{ code: '02011023', label: '까르보나라' }],
     );
     expect(out.map((m) => m.label)).toEqual(['갈비탕', '설렁탕']);
+  });
+});
+
+describe('새 메뉴(9로 시작) 프로필: Spring extra-meals.tsv 와 같은 규칙', () => {
+  const sushi = { code: '96010006', label: '모둠초밥' }; // 일식, 계란·갑각류·조개류 + 싫어함 비린 해산물
+
+  it('알레르기 재료가 겹칠 때만 뺀다', () => {
+    expect(blockedByAllergy(sushi, [{ allergies: ['90020002'] }])).toBe(false); // 유제품
+    expect(blockedByAllergy(sushi, [{ allergies: ['90020005'] }])).toBe(true); // 갑각류
+    expect(blockedByAllergy(sushi, [{ allergies: ['90020001'] }])).toBe(true); // 계란
+  });
+
+  it('좋아하는 종류면 +1, 싫어하는 재료면 -2', () => {
+    expect(tasteScore(sushi.code, [{ likes: ['90010003'] }])).toBe(1);
+    expect(tasteScore(sushi.code, [{ dislikes: ['90020010'] }])).toBe(-2);
+  });
+
+  it('Spring 표에 없는 9코드(카페 메뉴 등)는 예전처럼 알레르기 등록자 방에서 뺀다', () => {
+    expect(profileOf('91010002')).toBeUndefined(); // 크로플
+    expect(
+      blockedByAllergy({ code: '91010002', label: '크로플' }, [
+        { allergies: ['90020002'] },
+      ]),
+    ).toBe(true);
+  });
+
+  it('알레르기 칸이 없는 줄은 직접 입력한 알레르기만 있어도 뺀다(Spring hasAllergy 와 같다)', () => {
+    EXTRA_MENU_PROFILE['99990001'] = {
+      m: 1,
+      c: ['90010004'],
+      a: [],
+      allergyKnown: false,
+    };
+    try {
+      const m = { code: '99990001', label: '시험메뉴' };
+      expect(blockedByAllergy(m, [{ allergies: ['90020002'] }])).toBe(true);
+      expect(blockedByAllergy(m, [{ customAllergies: ['땅콩'] }])).toBe(true);
+      expect(blockedByAllergy(m, [{ likes: ['90010004'] }])).toBe(false);
+      expect(tasteScore(m.code, [{ likes: ['90010004'] }])).toBe(1);
+    } finally {
+      delete EXTRA_MENU_PROFILE['99990001'];
+    }
+  });
+
+  it('초밥집 메뉴판: 유제품 알레르기만 있으면 모둠초밥이 남는다', () => {
+    const out = buildMenuBallot(
+      [],
+      [],
+      undefined,
+      [{ allergies: ['90020002'] }],
+      placeMenus('sushi'),
+    ).map((m) => m.label);
+    expect(out).toContain('모둠초밥');
   });
 });

@@ -3,6 +3,7 @@ import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { RestaurantService } from './restaurant.service';
 import { RoomStoreService } from 'src/domain/room/services/room.service';
+import { AnnouncementStageMap } from 'src/domain/common/types/stage';
 
 const quiet = { log: () => {}, error: () => {}, warn: () => {} };
 
@@ -229,6 +230,25 @@ describe('RestaurantService 검색', () => {
       };
       // 실패를 방 전체에 알렸으니 첫 성공도 방 전체로
       expect(init.target).toBeUndefined();
+    });
+
+    it('다시 찾는 검색을 기다리는 동안 메뉴 단계로 돌아가면 식당 초기 상태를 보내지 않는다', async () => {
+      const { store, svc, roomId, sent, em } = setup();
+      pinPlace(store, roomId);
+      failQuery = '초밥';
+      await svc.getStepState(roomId);
+      expect(store.getRoom(roomId)!.restaurant!.searchPending).toBe(true);
+      failQuery = '';
+      svc.searchRetryMs = 0;
+      delayMs = 200;
+      sent.length = 0;
+      em.emit('request-initial-state', { roomId, stage: 'restaurant' });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(store.recoordinate(roomId, 'menu', AnnouncementStageMap)).toBe(
+        'ok',
+      );
+      await new Promise((r) => setTimeout(r, 500));
+      expect(sent.filter((s) => s.ev === 'initial')).toEqual([]);
     });
 
     it('식당이 아니면(placeType 없음) 예전처럼 검색 결과만', async () => {

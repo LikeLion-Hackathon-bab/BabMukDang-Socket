@@ -27,13 +27,6 @@ export abstract class BaseService<T> {
   abstract initializeStep(roomId: string): Promise<T> | T;
 
   /**
-   * 방의 참여자 수를 가져옵니다
-   */
-  protected getParticipantCount(roomId: string): number {
-    return this.roomStore.getParticipantCount(roomId);
-  }
-
-  /**
    * 방의 참여자 목록을 가져옵니다
    */
   protected getParticipants(roomId: string) {
