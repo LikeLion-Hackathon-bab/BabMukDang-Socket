@@ -1,7 +1,11 @@
 import type { Server } from 'socket.io';
 import { RoomHandlers } from '../gateway/room.gateway';
 import { RoomStoreService } from './room.service';
-import { checkStageOutcome, isTie } from './stage-outcome';
+import {
+  checkStageOutcome,
+  isTie,
+  STAGE_RETRY_MESSAGES,
+} from './stage-outcome';
 
 const logger = { log: () => {}, error: () => {} } as never;
 
@@ -178,5 +182,41 @@ describe('F55·F60 단계 결과 미확정 시 재선택', () => {
     expect(checkStageOutcome(room, 'location-vote')?.reason).toBe('no-votes');
     room.final.location = { id: 'c1' } as never;
     expect(checkStageOutcome(room, 'location-vote')).toBeUndefined();
+  });
+
+  // 같은 reason 으로 두 경우를 보내 Client 가 늘 '모두 가능한 시간대가 없다'를 띄우던 문제(#228)
+  it('시간이 겹치지 않으면 no-common-time, 정한 날짜에 남은 시간이 없으면 no-time-left', () => {
+    const store = new RoomStoreService(logger, {} as never);
+    store.seedFromInvitation('invitation:7', {
+      participants: [],
+      recentMenu: [],
+    } as never);
+    const room = store.getRoom('invitation:7')!;
+    room.final.date = '26. 12. 05';
+    room.time = {
+      pickedByUser: new Map([
+        ['1', ['10:00–11:00']],
+        ['2', ['12:00–13:00']],
+      ]),
+    };
+    // 2026-12-05 10:00 KST: 남은 시간은 있지만 고른 시간이 겹치지 않는다
+    const morning = Date.parse('2026-12-05T01:00:00Z');
+    expect(checkStageOutcome(room, 'time', morning)).toEqual({
+      reason: 'no-common-time',
+      retryStage: 'date',
+      message: STAGE_RETRY_MESSAGES['no-common-time'],
+    });
+    // 같은 날 23:10 KST: 고른 것과 상관없이 남은 시간이 없다
+    const late = Date.parse('2026-12-05T14:10:00Z');
+    const noneLeft = {
+      reason: 'no-time-left',
+      retryStage: 'date',
+      message:
+        '정한 날짜에는 이제 고를 수 있는 시간이 없어요. 날짜를 다시 정할게요.',
+    };
+    expect(checkStageOutcome(room, 'time', late)).toEqual(noneLeft);
+    // 지난 날짜도 남은 시간이 없다
+    room.final.date = '26. 12. 04';
+    expect(checkStageOutcome(room, 'time', morning)).toEqual(noneLeft);
   });
 });
