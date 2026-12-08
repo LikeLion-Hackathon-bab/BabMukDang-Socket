@@ -4,17 +4,22 @@ import { ConfigService } from '@nestjs/config';
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { AllExceptionsFilter } from './domain/common/http-error.filter';
 import { clientOrigins } from './cors-origins';
+import { createAppLogger } from './domain/common/logger/app-logger';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  // 운영은 JSON 한 줄 로그, 개발은 Nest 기본 글자 로그. LOG_LEVEL·LOG_FORMAT 으로 바꾼다(app-logger.ts)
+  const app = await NestFactory.create(AppModule, {
+    logger: createAppLogger(),
+  });
+  const logger = new Logger('Bootstrap');
   // Spring 과 같은 키가 없으면 방 생성·나가기·결과 저장이 모두 403 이 된다(리뷰 S9). 값은 기록하지 않는다
   if (!process.env.ROOM_RESULT_KEY?.trim())
-    new Logger('Bootstrap').error(
+    logger.error(
       'ROOM_RESULT_KEY 가 비어 있습니다. Spring 과 같은 값을 함께 배포해야 대기실이 만들어집니다.',
     );
   // 비어 있으면 모든 방의 완료 저장이 'not configured' 로 실패해 finish 로 가지 못한다(재리뷰 R2-13)
   if (!process.env.SPRING_API_SERVER?.trim())
-    new Logger('Bootstrap').error(
+    logger.error(
       'SPRING_API_SERVER 가 비어 있습니다. 결과 저장이 모두 실패합니다. 예: http://application:8080/api/v1',
     );
   const configService = app.get(ConfigService);
@@ -40,11 +45,8 @@ async function bootstrap() {
   });
 
   const port = configService.get<number>('PORT') ?? 3000;
-  await app.listen(
-    port,
-    configService.get<string>('BIND_ADDRESS') ?? '0.0.0.0',
-  );
-  console.log(`🚀 Application is running on: http://localhost:${port}`);
-  console.log(`🔌 Socket.IO server is ready for connections`);
+  const host = configService.get<string>('BIND_ADDRESS') ?? '0.0.0.0';
+  await app.listen(port, host);
+  logger.log(`HTTP·Socket.IO listening on ${host}:${port}`);
 }
 void bootstrap();
