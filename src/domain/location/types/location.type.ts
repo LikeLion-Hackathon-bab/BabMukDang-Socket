@@ -15,6 +15,8 @@ export interface LocationCandidate {
   /** 찾지 못했을 때 보일 글자: 사용자가 친 검색어. 지도에서 찍은 곳은 '지도에서 고른 위치' */
   label: string;
   ref: PlaceRef;
+  /** 후보를 올린 사람. 한 사람이 후보를 2개 넘게 올리면 가장 새 것을 바꾼다 */
+  userId?: Id;
   /**
    * 장소가 식당·카페면 우리 식당 종류(place-menu.ts key·label). 지하철역·주소 등은 없다.
    * 카카오 분류 원문은 저장하지 않는다

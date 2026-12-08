@@ -304,30 +304,6 @@ export class RestaurantService extends BaseService<RestaurantStore> {
       message: '식당을 불러오지 못했어요. 잠시 뒤 다시 들어와 주세요.',
     });
   }
-  async resetStep(roomId: string): Promise<void> {
-    const room = this.roomStore.getRoom(roomId);
-    if (room && room.restaurant) {
-      room.restaurant = (await this.createInitialState(roomId)).store;
-      this.roomStore.bump(room);
-      this.logger.log(`Reset restaurant state for room ${roomId}`);
-    }
-  }
-  validateTransition(
-    roomId: string,
-    fromStage: AnnouncementStage | InvitationStage,
-  ): boolean {
-    if (fromStage !== 'restaurant') return false;
-    return true;
-  }
-  validateStepState(roomId: string): boolean {
-    const room = this.roomStore.getRoom(roomId);
-    if (!room || room.stage !== 'restaurant') return false;
-    return true;
-  }
-  validateBusinessRules(): boolean {
-    return true;
-  }
-
   private async createInitialState(roomId: string): Promise<RestaurantView> {
     const list = await this.searchList(roomId);
     if (!list.searched) {

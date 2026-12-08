@@ -205,29 +205,6 @@ export class LocationService extends BaseService<LocationStore> {
   }
 
   /**
-   * 단계 전환을 검증합니다
-   */
-  validateTransition(
-    roomId: string,
-    fromStage: AnnouncementStage | InvitationStage,
-    toStage: AnnouncementStage | InvitationStage,
-  ): boolean {
-    if (fromStage !== 'location') return false;
-    if (toStage !== 'location-vote') return false;
-
-    // Step 2에서 Step 3로 전환하기 위한 조건 검증
-    const state = this.getStepState(roomId);
-    if (!state) return false;
-
-    // 최소 후보 수 확인
-    if (state.candidates.size < 1) {
-      return false;
-    }
-
-    return true;
-  }
-
-  /**
    * Step 2 상태를 초기화합니다
    */
   initializeStep(roomId: string): LocationStore {
@@ -241,119 +218,6 @@ export class LocationService extends BaseService<LocationStore> {
 
     this.logger.log(`Initialized Step 2 state for room ${roomId}`);
     return initialState;
-  }
-
-  /**
-   * Step 2 상태를 리셋합니다
-   */
-  resetStep(roomId: string): void {
-    const room = this.roomStore.getRoom(roomId);
-    if (room && room.location) {
-      room.location = this.createInitialState();
-      this.bumpVersion(roomId);
-      this.logger.log(`Reset Step 2 state for room ${roomId}`);
-    }
-  }
-
-  /**
-   * Step 2 상태가 유효한지 검증합니다
-   */
-  validateStepState(roomId: string): boolean {
-    const state = this.getStepState(roomId);
-    if (!state) return false;
-
-    // 기본 유효성 검사
-    if (state.maxCandidates < 1 || state.maxCandidates > 50) return false;
-
-    // 후보 수와 최대 후보 수 검사
-    if (state.candidates.size > state.maxCandidates) return false;
-
-    return true;
-  }
-
-  /**
-   * Step 2 비즈니스 로직을 검증합니다
-   */
-  validateBusinessRules(roomId: string, action: string, payload: any): boolean {
-    switch (action) {
-      case 'ADD_CANDIDATE':
-        return this.validateAddCandidate(roomId, payload);
-      case 'REMOVE_CANDIDATE':
-        return this.validateRemoveCandidate(roomId, payload);
-      case 'VOTE_CANDIDATE':
-        return this.validateVoteCandidate(roomId, payload);
-      case 'SELECT_CANDIDATE':
-        return this.validateSelectCandidate(roomId, payload);
-      default:
-        return false;
-    }
-  }
-
-  /**
-   * 후보 추가를 검증합니다
-   */
-  private validateAddCandidate(roomId: string, payload: any): boolean {
-    if (!payload?.ref || typeof payload.ref !== 'object') return false;
-
-    const state = this.getStepState(roomId);
-    if (!state) return false;
-
-    // 최대 후보 수 확인
-    if (state.candidates.size >= state.maxCandidates) return false;
-
-    return true;
-  }
-
-  /**
-   * 후보 제거를 검증합니다
-   */
-  private validateRemoveCandidate(roomId: string, payload: any): boolean {
-    if (!payload.candidateId || typeof payload.candidateId !== 'string')
-      return false;
-
-    const state = this.getStepState(roomId);
-    if (!state) return false;
-
-    // 후보가 존재하는지 확인
-    if (!state.candidates.has(payload.candidateId)) return false;
-
-    return true;
-  }
-
-  /**
-   * 후보 투표를 검증합니다
-   */
-  private validateVoteCandidate(roomId: string, payload: any): boolean {
-    if (!payload.candidateId || typeof payload.candidateId !== 'string')
-      return false;
-    if (!payload.userId || typeof payload.userId !== 'string') return false;
-
-    const state = this.getStepState(roomId);
-    if (!state) return false;
-
-    // 후보가 존재하는지 확인
-    if (!state.candidates.has(payload.candidateId)) return false;
-
-    // 사용자가 방에 있는지 확인
-    if (!this.isUserInRoom(roomId, payload.userId)) return false;
-
-    return true;
-  }
-
-  /**
-   * 후보 선택을 검증합니다
-   */
-  private validateSelectCandidate(roomId: string, payload: any): boolean {
-    if (!payload.candidateId || typeof payload.candidateId !== 'string')
-      return false;
-
-    const state = this.getStepState(roomId);
-    if (!state) return false;
-
-    // 후보가 존재하는지 확인
-    if (!state.candidates.has(payload.candidateId)) return false;
-
-    return true;
   }
 
   // Set 은 JSON 에서 {} 가 되므로 후보 id 별 userId 배열로 보낸다 (contracts/socket-followups.md)
@@ -441,7 +305,7 @@ export class LocationService extends BaseService<LocationStore> {
     // 동일한 userId가 이미 후보를 2개 추가했다면, 가장 새로운 후보를 삭제하고 새로 들어온 후보로 대체
     if (state) {
       const userCandidates = Array.from(state.candidates.entries()).filter(
-        ([, candidate]: [string, any]) => candidate.userId === userId,
+        ([, candidate]) => candidate.userId === userId,
       );
 
       if (userCandidates.length >= 2) {
@@ -458,7 +322,7 @@ export class LocationService extends BaseService<LocationStore> {
     while (state?.candidates.has(candidateId))
       candidateId = `${Date.now()}-${randomUUID().slice(0, 8)}`;
 
-    const candidate: LocationCandidate & { userId: string } = {
+    const candidate: LocationCandidate = {
       id: candidateId,
       userId,
       label: labelOfRef(ref, this.roomStore.getRoom(roomId)?.locationInitial),
@@ -480,9 +344,9 @@ export class LocationService extends BaseService<LocationStore> {
    * 후보를 제거합니다
    */
   removeCandidate(roomId: string, candidateId: Id): boolean {
-    if (!this.validateRemoveCandidate(roomId, { candidateId })) {
+    // 없는 후보는 지우지 않는다(투표 수·로그가 어긋나지 않게)
+    if (!candidateId || !this.getStepState(roomId)?.candidates.has(candidateId))
       return false;
-    }
 
     this.updateStepState(roomId, (state) => {
       state.candidates.delete(candidateId);
