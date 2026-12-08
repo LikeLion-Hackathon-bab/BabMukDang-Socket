@@ -39,8 +39,8 @@ jobs:
       - run: npm ci
       - name: 타입 검사 (시험 포함)
         run: npx tsc -p tsconfig.json --noEmit
-      - name: lint (오류만)
-        run: npx eslint "src/**/*.ts" --quiet
+      - name: lint (오류만, 고치지 않음)
+        run: npm run lint:check
       - name: 빌드
         run: npm run build
       - name: 시험 (Redis 포함)
