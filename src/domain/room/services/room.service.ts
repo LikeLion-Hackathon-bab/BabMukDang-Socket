@@ -616,21 +616,6 @@ export class RoomStoreService
   }
 
   /**
-   * 참여자 제거
-   */
-  removeParticipant(roomId: string, userId: string): boolean {
-    const room = this.rooms.get(roomId);
-    if (!room) return false;
-
-    const deleted = room.participants.delete(userId);
-    if (deleted) {
-      this.bump(room);
-      this.logger.log(`User ${userId} removed from room ${roomId}`);
-    }
-    return deleted;
-  }
-
-  /**
    * 참여자 목록 가져오기
    */
   getParticipants(roomId: string): Map<Id, ExtendedParticipant> {
@@ -1213,20 +1198,6 @@ export class RoomStoreService
   }
 
   /**
-   * 다음 단계로 넘어가기 전에 동점 여부 확인
-   * TODO: 도메인별 tie-break 규칙을 구현하여 실제 동점 여부를 판별
-   */
-  hasPendingTie(roomId: string): boolean {
-    const room = this.rooms.get(roomId);
-    if (!room) return false;
-    const stage = room.stage;
-    // TODO: stage별 도메인 상태를 확인하여 동점 상황을 판별
-    // 예: stage 2 (장소 투표)에서 최다 득표가 복수인 경우 등
-    void stage; // placeholder to avoid unused var lint
-    return false;
-  }
-
-  /**
    * 모든 방 목록 반환
    */
   getAllRooms(): Map<Id, RoomStore> {
@@ -1287,23 +1258,6 @@ export class RoomStoreService
       );
     }
     return cleaned;
-  }
-
-  /**
-   * 방 초기화 (리셋)
-   */
-  resetRoom(roomId: string): void {
-    const room = this.rooms.get(roomId);
-    if (!room) return;
-
-    room.stage = 'waiting';
-    room.version = 1;
-    room.updatedAt = Date.now();
-    room.participants.clear();
-    room.chat = [];
-    this.markDirty(roomId);
-
-    this.logger.log(`Room ${roomId} reset`);
   }
 
   /**

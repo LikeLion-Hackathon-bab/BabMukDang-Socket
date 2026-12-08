@@ -23,7 +23,6 @@ import {
 } from './announcement.handlers';
 import { RestaurantService } from 'src/domain/restaurant';
 import { HttpModule } from '@nestjs/axios';
-// import { WsContextInterceptor } from 'src/domain/common/logger/ws-context.interceptor';
 @Module({
   providers: [
     JwtService,
