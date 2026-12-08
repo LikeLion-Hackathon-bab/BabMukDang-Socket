@@ -8,10 +8,6 @@ import {
 import { EventEmitter } from 'events';
 import { ChatMessage } from 'src/domain/chat/types/chat.type';
 import { ExtendedParticipant } from '../types/room.type';
-import type {
-  MemberTaste,
-  MenuRecommendation,
-} from 'src/domain/menu/types/menu.type';
 import { Id } from 'src/domain/common/types';
 import { WsLogger } from 'src/domain/common/logger/ws-logger.service';
 import { FinalState, RoomStore } from '../types/room.type';
@@ -21,6 +17,14 @@ import {
 } from 'src/domain/common/types/stage';
 import { ServerService } from './server.service';
 import { clearUndecidedFinal } from './stage-outcome';
+import {
+  fillNewRoom,
+  mergeIntoRoom,
+  missingFromSeed,
+  nameOf,
+  type SeedMenu,
+  type SeedParticipant,
+} from './room-seed';
 import {
   AnnouncementRequestDto,
   InvitationRequestDto,
@@ -55,8 +59,6 @@ function envSeconds(name: string, fallback: number): number {
   const n = Number(raw);
   return Number.isFinite(n) && n >= 0 ? n : fallback;
 }
-const nameOf = (p: { username?: string; userName?: string }): string =>
-  p.userName ?? p.username ?? '';
 
 /** 방이 닫힌 까닭(room-dissolved 의 reason). */
 export type DissolveReason = 'participant-left' | 'announcement-canceled';
@@ -1121,65 +1123,33 @@ export class RoomStoreService
    * 정리 방식은 나가기 알림(dissolve:false)과 같다. 이벤트 경로의 시드는 커밋 전 발행일 수 있어 권위가 없다.
    */
   private dropMissingParticipants(
-    roomId: string,
+    room: RoomStore,
     participants: Array<{ userId: string }>,
   ): void {
-    const keep = new Set((participants ?? []).map((p) => p?.userId));
-    if (keep.size === 0) return;
-    const room = this.rooms.get(roomId);
-    if (!room) return;
-    for (const uid of Array.from(room.participants.keys()))
-      if (!keep.has(uid)) {
-        this.logger.log(
-          `Room ${roomId} authoritative seed dropped participant ${uid}`,
-        );
-        this.leaveRoom(roomId, uid, false);
-      }
+    for (const uid of missingFromSeed(room, participants)) {
+      this.logger.log(
+        `Room ${room.roomId} authoritative seed dropped participant ${uid}`,
+      );
+      this.leaveRoom(room.roomId, uid, false);
+    }
   }
 
-  /**
-   * 이미 있는 방에 다시 시드가 오면(완료 이벤트 재전달, 입장 API) 진행 상태는 그대로 두고
-   * 빠진 참가자만 더한다. Spring 이 커밋 전에 완료 이벤트를 발행해 마지막 참가자가
-   * 빠진 명단으로 방이 먼저 만들어지는 경우를 입장 API 가 바로잡는다.
-   */
+  /** 이미 있는 방에 다시 온 시드에서 빠진 참가자만 더한다(room-seed.ts mergeIntoRoom) */
   private mergeParticipants(
-    roomId: string,
-    participants: Array<{
-      userId: string;
-      username: string;
-      userProfileImageURL?: string;
-    }>,
-    recentMenu: Array<
-      { userId: string; menu: MenuRecommendation[] } & MemberTaste
-    >,
+    room: RoomStore,
+    participants: SeedParticipant[],
+    recentMenu: SeedMenu[],
   ): void {
-    const room = this.rooms.get(roomId);
-    if (!room) return;
-    const added: string[] = [];
-    const now = Date.now();
-    for (const [uid, at] of room.departed ?? [])
-      if (now - at > this.departedWindowMs) room.departed!.delete(uid);
-    for (const p of participants ?? []) {
-      if (!p?.userId || room.participants.has(p.userId)) continue;
-      if (room.departed?.has(p.userId)) {
-        // 나가기 알림보다 늦게 도착한 시드(입장 API 가 나가기 전에 읽은 명단)다(재리뷰 R2-5)
-        this.logger.log(
-          `Room ${roomId} seed skipped participant ${p.userId} who just left`,
-        );
-        continue;
-      }
-      room.participants.set(p.userId, {
-        userId: p.userId,
-        username: p.username,
-        userProfileImageURL: p.userProfileImageURL ?? '',
-        ready: false,
-      });
-      added.push(p.userId);
-    }
-    for (const r of recentMenu ?? [])
-      if (r?.userId && !room.recentMenu.has(r.userId))
-        room.recentMenu.set(r.userId, r.menu);
-    const tastesChanged = setTastes(room, recentMenu, false);
+    const { added, skipped, tastesChanged } = mergeIntoRoom(
+      room,
+      participants,
+      recentMenu,
+      this.departedWindowMs,
+    );
+    for (const uid of skipped)
+      this.logger.log(
+        `Room ${room.roomId} seed skipped participant ${uid} who just left`,
+      );
     if (added.length === 0) {
       // 명단은 같아도 취향이 새로 왔으면 저장한다(예전 Spring 이 만든 방에 새 Spring 이 다시 시드)
       if (tastesChanged) this.bump(room);
@@ -1187,118 +1157,69 @@ export class RoomStoreService
     }
     this.bump(room);
     this.logger.log(
-      `Room ${roomId} re-seeded: added participant(s) ${added.join(',')}`,
+      `Room ${room.roomId} re-seeded: added participant(s) ${added.join(',')}`,
     );
   }
 
   /**
-   * 외부 API로부터 전달받은 Announcement 초기 데이터로 룸 시드
+   * Spring 이 보낸 시드로 방을 만든다. 이미 있는 방이면 빠진 참가자만 더하고,
+   * 권위 시드(authoritative)면 명단에 없는 참가자를 먼저 뺀다.
+   * init 은 새 방에만 담는 값(공고 장소·시각)이다.
    */
+  private seed(
+    roomId: string,
+    dto: {
+      participants: Array<{ userId: string }>;
+      recentMenu: SeedMenu[];
+      authoritative?: boolean;
+    },
+    participants: SeedParticipant[],
+    authoritative: boolean,
+    init?: (room: RoomStore) => void,
+  ): void {
+    if (this.rooms.has(roomId)) {
+      if (authoritative || dto.authoritative === true)
+        this.dropMissingParticipants(this.rooms.get(roomId)!, dto.participants);
+      // 나가기 처리 중 해산되지는 않는다(dissolve:false). 그래도 방이 없으면 하지 않는다
+      const room = this.rooms.get(roomId);
+      if (room) this.mergeParticipants(room, participants, dto.recentMenu);
+      return;
+    }
+    const room = this.ensureRoom(roomId);
+    init?.(room);
+    fillNewRoom(room, participants, dto.recentMenu);
+    this.bump(room);
+  }
+
+  /** 외부 API로부터 전달받은 Announcement 초기 데이터로 룸 시드 */
   seedFromAnnouncement(
     roomId: string,
     dto: AnnouncementRequestDto,
     authoritative = false,
   ): void {
-    if (this.rooms.has(roomId)) {
-      if (authoritative || dto.authoritative === true)
-        this.dropMissingParticipants(roomId, dto.participants);
-      return this.mergeParticipants(
-        roomId,
-        dto.participants.map((p) => ({ ...p, username: p.userName })),
-        dto.recentMenu,
-      );
-    }
-    const room = this.ensureRoom(roomId);
-    room.locationInitial = dto.location;
-    room.meetingAt = dto.meetingAt;
-    // 참가자 세팅 (announcement: userName)
-    room.participants = new Map(
-      dto.participants.map((p) => [
-        p.userId,
-        {
-          userId: p.userId,
-          username: p.userName,
-          userProfileImageURL: p.userProfileImageURL ?? '',
-          ready: false,
-        },
-      ]),
+    this.seed(
+      roomId,
+      dto,
+      dto.participants.map((p) => ({ ...p, username: p.userName })),
+      authoritative,
+      (room) => {
+        room.locationInitial = dto.location;
+        room.meetingAt = dto.meetingAt;
+      },
     );
-    // 최근 메뉴 세팅
-    room.recentMenu = new Map(dto.recentMenu.map((r) => [r.userId, r.menu]));
-    setTastes(room, dto.recentMenu, true);
-    this.bump(room);
   }
 
-  /**
-   * 외부 API로부터 전달받은 Invitation 초기 데이터로 룸 시드
-   */
+  /** 외부 API로부터 전달받은 Invitation 초기 데이터로 룸 시드 */
   seedFromInvitation(
     roomId: string,
     dto: InvitationRequestDto,
     authoritative = false,
   ): void {
-    if (this.rooms.has(roomId)) {
-      if (authoritative || dto.authoritative === true)
-        this.dropMissingParticipants(roomId, dto.participants);
-      return this.mergeParticipants(
-        roomId,
-        dto.participants.map((p) => ({ ...p, username: nameOf(p) })),
-        dto.recentMenu,
-      );
-    }
-    const room = this.ensureRoom(roomId);
-    // 참가자 세팅. Spring 은 공고와 같은 모양(userName)으로 보낸다
-    room.participants = new Map(
-      dto.participants.map((p) => [
-        p.userId,
-        {
-          userId: p.userId,
-          username: nameOf(p),
-          userProfileImageURL: p.userProfileImageURL ?? '',
-          ready: false,
-        },
-      ]),
+    this.seed(
+      roomId,
+      dto,
+      dto.participants.map((p) => ({ ...p, username: nameOf(p) })),
+      authoritative,
     );
-    // 최근 메뉴 세팅
-    room.recentMenu = new Map(dto.recentMenu.map((r) => [r.userId, r.menu]));
-    setTastes(room, dto.recentMenu, true);
-    this.bump(room);
   }
-}
-
-/**
- * 시드의 참여자별 취향을 방에 담는다. 취향 필드가 하나도 없으면(예전 Spring) 담지 않는다.
- * replace 면 통째로 바꾸고, 아니면 보낸 사람 것만 새 값으로 바꾼다. 바뀐 것이 있으면 true.
- */
-function setTastes(
-  room: RoomStore,
-  items: Array<{ userId: string } & MemberTaste> | undefined,
-  replace: boolean,
-): boolean {
-  const before = JSON.stringify(Array.from(room.tastes?.entries() ?? []));
-  if (replace || !room.tastes) room.tastes = new Map();
-  const list = (v: unknown) =>
-    Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
-  for (const r of items ?? []) {
-    if (!r?.userId) continue;
-    const t: MemberTaste = {
-      likes: list(r.likes),
-      dislikes: list(r.dislikes),
-      allergies: list(r.allergies),
-      customAllergies: list(r.customAllergies),
-      customLikes: list(r.customLikes),
-      customDislikes: list(r.customDislikes),
-    };
-    const any = [
-      t.likes,
-      t.dislikes,
-      t.allergies,
-      t.customAllergies,
-      t.customLikes,
-      t.customDislikes,
-    ].some((v) => (v ?? []).length > 0);
-    if (any) room.tastes.set(r.userId, t);
-    else if ('likes' in r || 'allergies' in r) room.tastes.delete(r.userId); // 새 Spring 이 빈 취향을 보냄
-  }
-  return JSON.stringify(Array.from(room.tastes.entries())) !== before;
 }
