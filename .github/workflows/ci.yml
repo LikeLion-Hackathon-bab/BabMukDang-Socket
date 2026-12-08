@@ -50,7 +50,7 @@ jobs:
           # NestJS 12 패키지는 ESM 이다. Jest 가 CommonJS 시험에서 require(esm) 하려면 이 옵션이 있어야 한다
           NODE_OPTIONS: --experimental-vm-modules
 
-  # 메뉴 프로필 표(src/domain/menu/data/menu-profile.ts)가 TimeToEat 메뉴 표와 같은지 본다.
+  # 메뉴 표(menu-profile.ts, 새 메뉴 복사본 test/fixtures/timetoeat-menu/extra-meals.tsv)가 TimeToEat 메뉴 표와 같은지 본다.
   # PR 에서만 돈다. Spring 표가 먼저 바뀌어도 main push(배포 조건)는 막지 않으려는 것이다
   menu-profile:
     if: github.event_name == 'pull_request'
