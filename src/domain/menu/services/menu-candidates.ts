@@ -147,6 +147,78 @@ export function buildMenuBallot(
   tastes: MemberTaste[] = [],
   placeFirst: Array<MenuRecommendation & { tier?: number }> = [],
 ): MenuRecommendation[] {
+  const pool = rankBallotPool(recommended, excluded, tastes, placeFirst);
+  return guaranteeEachTaste(pool, size, tastes);
+}
+
+/** 한 메뉴판에서 소수 취향 몫으로 바꿔 넣을 수 있는 최대 칸 수 */
+export const MINORITY_TASTE_SLOTS = 2;
+
+/** 이 사람이 좋아한다고 한 종류(또는 직접 입력한 음식 이름)에 맞는 메뉴인가 */
+export function likedBy(t: MemberTaste, m: MenuRecommendation): boolean {
+  const p = MENU_PROFILE[m.code];
+  if (p && (t.likes ?? []).some((c) => p.c.includes(c))) return true;
+  return (t.customLikes ?? []).some(
+    (w) => w.trim().length >= MIN_NAME_MATCH && m.label.includes(w.trim()),
+  );
+}
+
+function hasLikes(t: MemberTaste): boolean {
+  return (
+    (t.likes ?? []).length > 0 ||
+    (t.customLikes ?? []).some((w) => w.trim().length >= MIN_NAME_MATCH)
+  );
+}
+
+/**
+ * 참여자마다 좋아하는 메뉴가 메뉴판에 적어도 1칸은 있게 한다(AI3-02).
+ * 점수 합으로만 줄 세우면 한식·한식·양식일 때 양식이 한 칸도 못 올라간다.
+ * 빠진 사람 몫으로 뒤 후보 중 아무도 싫어하지 않는 메뉴를 찾아 맨 뒤 칸부터 바꾼다.
+ * 다른 사람의 유일한 좋아하는 메뉴와 식당 종류 메뉴(fitsPlace)는 바꾸지 않는다. 최대 MINORITY_TASTE_SLOTS 칸.
+ */
+function guaranteeEachTaste(
+  pool: MenuRecommendation[],
+  size: number,
+  tastes: MemberTaste[],
+): MenuRecommendation[] {
+  const out = pool.slice(0, size);
+  const rest = pool.slice(size);
+  const wanting = tastes.filter(hasLikes);
+  let swaps = 0;
+  for (const t of wanting) {
+    if (swaps >= MINORITY_TASTE_SLOTS) break;
+    if (out.some((m) => likedBy(t, m))) continue;
+    const pick = rest.findIndex(
+      (m) =>
+        likedBy(t, m) &&
+        tastes.every((o) => tasteScore(m.code, [o], m.label) >= 0),
+    );
+    if (pick < 0) continue;
+    // 다른 사람이 좋아하는 메뉴가 그것 하나뿐이면 그 칸은 지킨다
+    const soleHit = (i: number) =>
+      wanting.some(
+        (o) =>
+          likedBy(o, out[i]) && out.filter((m) => likedBy(o, m)).length === 1,
+      );
+    let j = out.length - 1;
+    while (j >= 0 && (out[j].fitsPlace || soleHit(j))) j--;
+    if (j < 0) break;
+    const [m] = rest.splice(pick, 1);
+    rest.unshift(out[j]);
+    out[j] = m;
+    swaps += 1;
+  }
+  return out;
+}
+
+/** buildMenuBallot 의 줄 세우기: 거를 것 거르고 넣을 순서대로 모든 후보를 돌려준다 */
+function rankBallotPool(
+  recommended: Array<Partial<MenuRecommendation>> | undefined,
+  excluded: Array<Partial<MenuRecommendation>>,
+  tastes: MemberTaste[],
+  placeFirst: Array<MenuRecommendation & { tier?: number }>,
+): MenuRecommendation[] {
+  const size = Number.MAX_SAFE_INTEGER;
   const excludedKeys = new Set(
     excluded.flatMap((e) => [e?.code, e?.label]).filter(Boolean) as string[],
   );
