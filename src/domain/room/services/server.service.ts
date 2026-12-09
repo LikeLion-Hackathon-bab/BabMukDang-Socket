@@ -115,6 +115,24 @@ export function classifySaveError(e: unknown): MeetingSaveError {
   );
 }
 
+/** 운영 결과 저장 시간 제한(ms). meeting-save-failed timeout 기준이다 */
+export const DEFAULT_RESULT_TIMEOUT_MS = 5000;
+
+/**
+ * 결과 저장 시간 제한. 시험(NODE_ENV=test, Jest 가 넣음)에서만 ROOM_RESULT_TIMEOUT_MS 로 줄일 수 있다.
+ * 운영은 환경 변수를 읽지 않고 기본값을 쓴다.
+ */
+export function resultTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
+  if (env.NODE_ENV !== 'test') return DEFAULT_RESULT_TIMEOUT_MS;
+  const raw = env.ROOM_RESULT_TIMEOUT_MS;
+  if (raw === undefined || raw.trim() === '') return DEFAULT_RESULT_TIMEOUT_MS;
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : DEFAULT_RESULT_TIMEOUT_MS;
+}
+
+/** 결과 저장 시간 제한(ms). 운영은 DEFAULT_RESULT_TIMEOUT_MS 그대로다 */
+export const RESULT_TIMEOUT_MS = resultTimeoutMs();
+
 /** 그룹 초대 방 id("g" + 숫자). 1:1 초대 방 id 는 숫자만 */
 export const GROUP_ROOM_ID = /^g(\d+)$/;
 /** 초대 방 id 로 쓸 수 있는 값: 1:1(숫자) 또는 그룹(g + 숫자) */
@@ -202,7 +220,7 @@ export class ServerService {
         return await lastValueFrom(
           this.http.post(url, body, {
             headers: { 'X-Room-Key': key },
-            timeout: 5000,
+            timeout: RESULT_TIMEOUT_MS,
           }),
         );
       } catch (e) {

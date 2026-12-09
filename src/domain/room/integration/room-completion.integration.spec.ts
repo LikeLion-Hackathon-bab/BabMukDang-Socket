@@ -8,7 +8,7 @@ import { HttpService } from '@nestjs/axios';
 import axios from 'axios';
 import type { Server } from 'socket.io';
 import { READY_COUNTDOWN_MS, RoomStoreService } from '../services/room.service';
-import { ServerService } from '../services/server.service';
+import { RESULT_TIMEOUT_MS, ServerService } from '../services/server.service';
 import { RoomHandlers } from '../gateway/room.gateway';
 import { FakeSpring, QA_ENV, sleep } from './harness';
 
@@ -98,13 +98,14 @@ describe('완료 전이와 Spring 저장', () => {
 
   it('(c2) Spring 저장이 느린 동안 준비를 다시 눌러도 저장은 한 번', async () => {
     ctx = await setup();
-    ctx.spring.delayMs = 4000;
+    // 시간 제한보다 조금 짧게 늦는 저장(운영 5초 중 4초에 해당)
+    ctx.spring.delayMs = RESULT_TIMEOUT_MS - 500;
     ctx.readyAll();
     await sleep(READY_COUNTDOWN_MS + 300); // 카운트다운 → 저장 요청 시작
     expect(ctx.spring.calls).toHaveLength(1);
     // 재연결·연타로 같은 사용자가 준비를 다시 보냄
     ctx.store.updateParticipantReadyState(ROOM, '11', true);
-    await sleep(5000);
+    await sleep(RESULT_TIMEOUT_MS);
     expect(ctx.spring.calls).toHaveLength(1);
     expect(ctx.stageChanges()).toEqual(['finish']);
     expect(ctx.count('meeting-save-failed')).toBe(0);
@@ -125,11 +126,11 @@ describe('완료 전이와 Spring 저장', () => {
     expect(ctx.stageChanges()).toEqual(['finish']);
   });
 
-  it('(d2) Spring 이 5초 넘게 늦으면(커밋은 됨) 실패 안내 → 같은 식당으로 재시도하면 finish', async () => {
+  it('(d2) Spring 이 시간 제한(운영 5초)보다 늦으면(커밋은 됨) 실패 안내 → 같은 식당으로 재시도하면 finish', async () => {
     ctx = await setup();
-    ctx.spring.delayMs = 5600;
+    ctx.spring.delayMs = RESULT_TIMEOUT_MS + 600;
     ctx.readyAll();
-    await sleep(READY_COUNTDOWN_MS + 5400);
+    await sleep(READY_COUNTDOWN_MS + RESULT_TIMEOUT_MS + 400);
     expect(ctx.count('meeting-save-failed')).toBe(1);
     expect(ctx.store.getStage(ROOM)).toBe('restaurant');
     await sleep(400); // Spring 은 늦게나마 커밋

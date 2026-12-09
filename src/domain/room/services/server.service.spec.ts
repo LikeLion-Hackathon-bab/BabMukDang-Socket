@@ -1,6 +1,12 @@
 import { of, throwError } from 'rxjs';
 import type { HttpService } from '@nestjs/axios';
-import { INVITATION_ROOM_ID, ServerService } from './server.service';
+import {
+  DEFAULT_RESULT_TIMEOUT_MS,
+  INVITATION_ROOM_ID,
+  RESULT_TIMEOUT_MS,
+  ServerService,
+  resultTimeoutMs,
+} from './server.service';
 
 describe('ServerService.saveInvitationResult (TimeToEat#399 그룹 초대)', () => {
   const env = { ...process.env };
@@ -125,5 +131,50 @@ describe('ServerService 결과 저장 재시도(Spring 을 바꿔 띄우는 순�
       service.saveConfirmedRestaurant('7', '초밥 식당'),
     ).rejects.toBeDefined();
     expect(post).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('결과 저장 시간 제한', () => {
+  it('운영(NODE_ENV 가 test 가 아님)은 환경 변수가 있어도 기본 5초', () => {
+    expect(DEFAULT_RESULT_TIMEOUT_MS).toBe(5000);
+    expect(
+      resultTimeoutMs({
+        NODE_ENV: 'production',
+        ROOM_RESULT_TIMEOUT_MS: '100',
+      }),
+    ).toBe(5000);
+    expect(resultTimeoutMs({ ROOM_RESULT_TIMEOUT_MS: '100' })).toBe(5000);
+  });
+
+  it('시험에서는 환경 변수로 줄인다. 잘못된 값이면 기본값', () => {
+    const t = (v?: string) =>
+      resultTimeoutMs({ NODE_ENV: 'test', ROOM_RESULT_TIMEOUT_MS: v });
+    expect(t('300')).toBe(300);
+    expect(t(undefined)).toBe(5000);
+    expect(t('')).toBe(5000);
+    expect(t('abc')).toBe(5000);
+    expect(t('-1')).toBe(5000);
+    expect(t('0')).toBe(5000);
+    expect(t('1.5')).toBe(5000);
+  });
+
+  it('jest 설정(test/jest-setup.ts)이 넣은 값을 요청 timeout 으로 쓴다', async () => {
+    expect(RESULT_TIMEOUT_MS).toBe(Number(process.env.ROOM_RESULT_TIMEOUT_MS));
+    const env = { ...process.env };
+    process.env.ROOM_RESULT_KEY = 'k';
+    process.env.SPRING_API_SERVER = 'http://spring/api/v1';
+    const post: jest.Mock = jest.fn(() => of({ data: {} }));
+    try {
+      await new ServerService({
+        post,
+      } as unknown as HttpService).saveConfirmedRestaurant('7', '초밥집');
+      expect(post).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.anything(),
+        expect.objectContaining({ timeout: RESULT_TIMEOUT_MS }),
+      );
+    } finally {
+      process.env = env;
+    }
   });
 });
