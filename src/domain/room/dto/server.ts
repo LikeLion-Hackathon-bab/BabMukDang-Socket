@@ -15,16 +15,16 @@ import {
 export class AnnouncementRequestDto {
   @IsString()
   @IsNotEmpty()
-  announcementId: string;
+  announcementId!: string;
   @IsString()
   @IsNotEmpty()
-  location: string;
+  location!: string;
   @IsString()
   @IsNotEmpty()
-  meetingAt: string;
+  meetingAt!: string;
   @IsArray()
   @IsNotEmpty()
-  participants: [
+  participants!: [
     {
       userId: string;
       userName: string;
@@ -34,7 +34,7 @@ export class AnnouncementRequestDto {
   @IsArray()
   @IsNotEmpty()
   /** 참여자별 최근 식사와 음식 취향(취향 필드는 없을 수 있다) */
-  recentMenu: [
+  recentMenu!: [
     {
       userId: string;
       menu: MenuRecommendation[];
@@ -48,10 +48,10 @@ export class AnnouncementRequestDto {
 export class InvitationRequestDto {
   @IsString()
   @IsNotEmpty()
-  invitationId: string;
+  invitationId!: string;
   @IsArray()
   @IsNotEmpty()
-  participants: [
+  participants!: [
     {
       userId: string;
       /** Spring 이 보내는 이름 필드(공고와 같음) */
@@ -65,7 +65,7 @@ export class InvitationRequestDto {
   @IsArray()
   @IsNotEmpty()
   /** 참여자별 최근 식사와 음식 취향(취향 필드는 없을 수 있다) */
-  recentMenu: [
+  recentMenu!: [
     {
       userId: string;
       menu: MenuRecommendation[];
@@ -85,7 +85,7 @@ export class LeaveRoomDto {
   )
   @IsString()
   @IsNotEmpty()
-  userId: string;
+  userId!: string;
 
   @IsOptional()
   @IsBoolean()

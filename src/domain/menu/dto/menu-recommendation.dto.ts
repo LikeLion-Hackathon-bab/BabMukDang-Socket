@@ -10,108 +10,108 @@ import type { MenuRecommendation } from '../types/menu.type';
 
 export class MenuRecommendationDto {
   @IsString()
-  code: string;
+  code!: string;
 
   @IsString()
-  label: string;
+  label!: string;
 
   @IsNumber()
-  group_score: number;
+  group_score!: number;
 
   @IsObject()
-  member_scores: Record<string, number>;
+  member_scores!: Record<string, number>;
 
   @IsArray()
   @IsString({ each: true })
-  reasons: string[];
+  reasons!: string[];
 }
 
 class PerUserDto {
   @IsString()
-  user_id: string;
+  user_id!: string;
 
   @IsArray()
   @IsString({ each: true })
-  excluded_codes: string[];
+  excluded_codes!: string[];
 
   @IsArray()
   @IsString({ each: true })
-  overrides_applied: string[];
+  overrides_applied!: string[];
 
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => TasteTopDto)
-  taste_top: TasteTopDto[];
+  taste_top!: TasteTopDto[];
 }
 
 class TasteTopDto {
   @IsString()
-  code: string;
+  code!: string;
 
   @IsString()
-  label: string;
+  label!: string;
 
   @IsNumber()
-  score: number;
+  score!: number;
 }
 
 class GroupExcludedDto {
   @IsString()
-  mode: string;
+  mode!: string;
 
   @IsArray()
   @IsString({ each: true })
-  codes: string[];
+  codes!: string[];
 }
 
 class ParamsDto {
   @IsString()
-  taste_mode: string;
+  taste_mode!: string;
 
   @IsString()
-  exclude_mode: string;
+  exclude_mode!: string;
 
   @IsObject()
-  weights: Record<string, number>;
+  weights!: Record<string, number>;
 
   @IsNumber()
-  top_k: number;
+  top_k!: number;
 }
 
 export class MenuRecommendationResponseDto {
   @IsString()
-  group_id: string;
+  group_id!: string;
 
   @IsArray()
   @IsString({ each: true })
-  user_ids: string[];
+  user_ids!: string[];
 
   @IsNumber()
-  exclude_days: number;
+  exclude_days!: number;
 
   @IsArray()
   @IsString({ each: true })
-  excluded_codes: string[];
+  excluded_codes!: string[];
 
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => PerUserDto)
-  per_user: PerUserDto[];
+  per_user!: PerUserDto[];
 
   @IsObject()
   @ValidateNested()
   @Type(() => GroupExcludedDto)
-  group_excluded: GroupExcludedDto;
+  group_excluded!: GroupExcludedDto;
 
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => MenuRecommendationDto)
-  recommendations: MenuRecommendationDto[];
+  recommendations!: MenuRecommendationDto[];
 
   @IsObject()
   @ValidateNested()
   @Type(() => ParamsDto)
-  params: ParamsDto;
+  params!: ParamsDto;
 }
 
 /**

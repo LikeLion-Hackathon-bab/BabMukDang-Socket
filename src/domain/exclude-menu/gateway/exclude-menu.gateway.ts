@@ -11,7 +11,7 @@ export class ExcludeMenuHandlers {
     private readonly logger: WsLogger,
     private readonly excludeMenuService: ExcludeMenuService,
   ) {}
-  server: Server;
+  server!: Server;
   // ===== 메뉴 제외 관련 핸들러 =====
 
   handleExcludeMenu(

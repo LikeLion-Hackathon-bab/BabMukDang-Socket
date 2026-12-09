@@ -13,7 +13,7 @@ export class MenuHandlers {
     private readonly logger: WsLogger,
     private readonly menuService: MenuService,
   ) {}
-  server: Server;
+  server!: Server;
   // ===== 메뉴 선택 관련 핸들러 =====
   handlePickMenu(
     @WsClient() client: Socket,

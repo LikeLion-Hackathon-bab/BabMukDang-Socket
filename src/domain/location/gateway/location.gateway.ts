@@ -22,7 +22,7 @@ export class LocationHandlers {
     private readonly locationService: LocationService,
   ) {}
 
-  server: Server;
+  server!: Server;
 
   // ===== 장소 후보 관련 핸들러 =====
 

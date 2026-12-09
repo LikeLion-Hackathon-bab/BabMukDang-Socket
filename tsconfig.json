@@ -21,15 +21,9 @@
     },
     "incremental": true,
     "skipLibCheck": true,
-    "strictNullChecks": true,
-    "strictFunctionTypes": true,
-    "useUnknownInCatchVariables": true,
-    "alwaysStrict": true,
     "forceConsistentCasingInFileNames": true,
-    "noImplicitAny": true,
-    "strictBindCallApply": true,
+    "strict": true,
     "noFallthroughCasesInSwitch": true,
-    "strict": false,
     "types": [
       "node",
       "jest"
