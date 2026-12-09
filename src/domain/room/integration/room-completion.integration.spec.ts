@@ -114,13 +114,13 @@ describe('완료 전이와 Spring 저장', () => {
     ctx = await setup();
     ctx.spring.failNext = 1;
     ctx.readyAll();
-    await sleep(3500);
+    await sleep(READY_COUNTDOWN_MS + 1500);
     expect(ctx.count('meeting-save-failed')).toBe(1);
     expect(ctx.store.getStage(ROOM)).toBe('restaurant');
     expect(ctx.store.getRoom(ROOM)).toBeDefined();
     expect(ctx.store.getParticipantReadyCount(ROOM)).toBe(0);
     ctx.readyAll();
-    await sleep(3500);
+    await sleep(READY_COUNTDOWN_MS + 1500);
     expect(ctx.spring.calls).toHaveLength(2);
     expect(ctx.stageChanges()).toEqual(['finish']);
   });
@@ -136,7 +136,7 @@ describe('완료 전이와 Spring 저장', () => {
     expect(ctx.spring.stored.get('77')).toBe('초밥집');
     ctx.spring.delayMs = 0;
     ctx.readyAll();
-    await sleep(3500);
+    await sleep(READY_COUNTDOWN_MS + 1500);
     expect(ctx.stageChanges()).toEqual(['finish']);
   });
 });
@@ -157,7 +157,7 @@ describe('공고 409 저장값 채택 (contracts/meeting-result.md)', () => {
       label: '돈까스집',
     };
     ctx.readyAll();
-    await sleep(3500);
+    await sleep(READY_COUNTDOWN_MS + 1500);
     expect(ctx.spring.calls.map((c) => c.restaurant)).toEqual(['돈까스집']);
     expect(ctx.count('meeting-save-failed')).toBe(0);
     expect(ctx.stageChanges()).toEqual(['finish']);
@@ -217,7 +217,7 @@ describe('공고 409 저장값 채택 (contracts/meeting-result.md)', () => {
       ref: { placeId: 'D', query: '돈까스' },
     };
     ctx.readyAll();
-    await sleep(3500);
+    await sleep(READY_COUNTDOWN_MS + 1500);
     expect(ctx.stageChanges()).toEqual(['finish']);
     expect(ctx.store.getFinalState(ROOM)!.restaurant).toEqual({
       id: '',
@@ -320,12 +320,12 @@ describe('초대방 결과 저장 (contracts/invitation-result.md)', () => {
     ctx = await setupInvitation();
     ctx.spring.failNext = 1;
     ctx.readyAll();
-    await sleep(3500);
+    await sleep(READY_COUNTDOWN_MS + 1500);
     expect(ctx.count('meeting-save-failed')).toBe(1);
     expect(ctx.store.getStage(INV)).toBe('restaurant');
     expect(ctx.store.getParticipantReadyCount(INV)).toBe(0);
     ctx.readyAll();
-    await sleep(3500);
+    await sleep(READY_COUNTDOWN_MS + 1500);
     expect(ctx.spring.invitationCalls).toHaveLength(2);
     expect(ctx.stages()).toEqual(['finish']);
   });

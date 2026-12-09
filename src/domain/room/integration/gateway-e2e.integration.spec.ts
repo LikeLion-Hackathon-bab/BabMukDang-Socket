@@ -16,6 +16,7 @@ import {
   seedAnnouncement,
   sleep,
 } from './harness';
+import { READY_COUNTDOWN_MS } from '../services/room.service';
 import {
   type Final,
   type Menu,
@@ -307,9 +308,10 @@ describe('게이트웨이 E2E 공고 방 (socket.io-client 3명)', () => {
       'ready-state-changed',
       (p) => p.readyCount === 3,
     );
-    await sleep(800);
+    // 카운트다운 중간에 준비를 푼다. 카운트다운 길이는 시험 설정(test/jest-setup.ts)을 따른다
+    await sleep(Math.floor(READY_COUNTDOWN_MS * 0.4));
     b.socket.emit('ready-state', { isReady: false });
-    await sleep(3500);
+    await sleep(READY_COUNTDOWN_MS + 1500);
     for (const cl of room.clients)
       expect(
         cl.events.filter(
