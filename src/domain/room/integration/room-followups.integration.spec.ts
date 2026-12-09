@@ -441,9 +441,12 @@ describe('방 저장소 (R2-5, R2-11, R2-12, S3-(4), R2-6)', () => {
     seedThree(store, ROOM, ['1']);
     snap.failSaves = 5;
     await store.onModuleDestroy();
-    expect((store as unknown as { retryTimer?: unknown }).retryTimer).toBe(
-      undefined,
-    );
+    // 재시도 타이머는 스냅샷 쓰기(RoomSnapshotWriter)가 가진다
+    const writer = (
+      store as unknown as { snapshotWriter: { retryTimer?: unknown } }
+    ).snapshotWriter;
+    expect(writer).toBeDefined();
+    expect(writer.retryTimer).toBe(undefined);
   });
 
   it('S3-(4): 기동 복원이 실패하면 시드·나가기 전에 그 방 키를 읽고, 뒤에서 전체 복원을 다시 한다', async () => {

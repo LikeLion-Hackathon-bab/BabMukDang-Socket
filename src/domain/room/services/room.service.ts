@@ -41,8 +41,8 @@ import {
 import {
   deserializeRoom,
   isNewerSnapshot,
-  serializeRoom,
 } from '../persistence/room-snapshot.codec';
+import { RoomSnapshotWriter } from './room-snapshot.writer';
 import {
   envSecondsOrUndefined,
   type ExtendResult,
@@ -91,11 +91,6 @@ export class RoomStoreService
   private readonly eventEmitter: EventEmitter = new EventEmitter();
   /** 단계 전이(특히 Spring 저장 대기) 중인 방. 같은 완료가 겹쳐 와도 한 번만 처리 */
   private readonly transitioning = new Set<Id>();
-  private readonly dirty = new Set<Id>();
-  /** 지워야 하는데 Redis 삭제가 실패한 방. 다시 시도한다(리뷰 S3) */
-  private readonly pendingRemovals = new Set<Id>();
-  private retryTimer?: NodeJS.Timeout;
-  private flushScheduled = false;
   /** 종료 중이면 저장 실패가 재시도 타이머를 다시 만들지 않는다(재리뷰 R2-11) */
   private destroying = false;
   /** 저장·삭제 실패 뒤 다시 시도하는 간격 */
@@ -191,8 +186,14 @@ export class RoomStoreService
     getRoom: (roomId) => this.rooms.get(roomId),
     isLocked: (roomId) => this.isLocked(roomId),
     getParticipantReadyCount: (roomId) => this.getParticipantReadyCount(roomId),
-    markDirty: (roomId) => this.markDirty(roomId),
+    markDirty: (roomId) => this.snapshotWriter.markDirty(roomId),
     onDeadline: (event) => this.eventEmitter.emit('stage-deadline', event),
+    isStopping: () => this.destroying,
+  });
+  /** 방 스냅샷 쓰기(모아 저장·실패 재시도). 설정은 위 snapshotRetryMs 를 그대로 읽는다 */
+  private readonly snapshotWriter = new RoomSnapshotWriter(this, {
+    snapshots: () => this.snapshots,
+    getRoom: (roomId) => this.rooms.get(roomId),
     isStopping: () => this.destroying,
   });
 
@@ -209,7 +210,7 @@ export class RoomStoreService
   ) {
     // 단계별 최종값은 bump 없이 final 에 기록되므로 응답 시점에도 저장한다
     this.eventEmitter.on('final-state-response', ({ roomId }: { roomId: Id }) =>
-      this.markDirty(roomId),
+      this.snapshotWriter.markDirty(roomId),
     );
   }
 
@@ -244,7 +245,7 @@ export class RoomStoreService
   ): 'restored' | 'finished' | 'skipped' {
     if (
       this.rooms.has(roomId) ||
-      this.pendingRemovals.has(roomId) ||
+      this.snapshotWriter.isRemovalPending(roomId) ||
       this.deletedDuringRestore.has(roomId)
     )
       return 'skipped';
@@ -252,13 +253,14 @@ export class RoomStoreService
     if (!room || room.roomId !== roomId) {
       // 옛 판(카카오 장소 이름·좌표를 담던 v1, #176)은 되살리지 않고 지운다.
       // 더 새 판 스냅샷은 되돌린 배포라서 지우지 않는다(다시 앞으로 배포하면 방이 살아난다)
-      if (!room && !isNewerSnapshot(json)) void this.removeSnapshot(roomId);
+      if (!room && !isNewerSnapshot(json))
+        void this.snapshotWriter.remove(roomId);
       return 'skipped';
     }
     // finish 는 Spring 저장이 끝난 방이다. 지우다 실패해 남은 것이므로 되살리지 않는다(리뷰 S3)
     if (room.stage === 'finish') {
       this.markFinished(roomId, room.participants.keys());
-      void this.removeSnapshot(roomId);
+      void this.snapshotWriter.remove(roomId);
       return 'finished';
     }
     // 준비 카운트다운 타이머는 프로세스와 함께 사라졌다.
@@ -338,7 +340,7 @@ export class RoomStoreService
     if ((await this.ensureRestored(roomId)) === 'unavailable') {
       if (dissolve) {
         this.deletedDuringRestore.add(roomId);
-        void this.removeSnapshot(roomId);
+        void this.snapshotWriter.remove(roomId);
         return 'dissolved';
       }
       const list = this.pendingLeaves.get(roomId) ?? [];
@@ -385,7 +387,7 @@ export class RoomStoreService
   async onModuleDestroy(): Promise<void> {
     // 다른 방의 변경은 먼저 저장해 두고(기다리다 강제 종료돼도 남게), 저장 중인 방을 기다린 뒤 한 번 더 저장한다
     if (this.transitioning.size > 0) {
-      await this.flush();
+      await this.snapshotWriter.flush();
       await this.waitTransitions(this.shutdownWaitMs);
     }
     this.destroying = true;
@@ -394,16 +396,11 @@ export class RoomStoreService
     for (const room of this.rooms.values())
       if (room.timeout) clearTimeout(room.timeout);
     this.clock.clearAll();
-    if (this.retryTimer) clearTimeout(this.retryTimer);
-    this.retryTimer = undefined;
+    this.snapshotWriter.stopRetry();
     if (this.restoreTimer) clearTimeout(this.restoreTimer);
     this.restoreTimer = undefined;
-    await this.flush();
-    await Promise.all(
-      Array.from(this.pendingRemovals).map((id) =>
-        this.removeSnapshot(id, false),
-      ),
-    );
+    await this.snapshotWriter.flush();
+    await this.snapshotWriter.removePending();
   }
 
   /** 결과 저장 중(transitioning)인 방이 없어질 때까지 기다린다. 최대 ms. 남았으면 false. */
@@ -422,60 +419,6 @@ export class RoomStoreService
       return false;
     }
     return true;
-  }
-
-  private scheduleRetry(): void {
-    if (this.retryTimer || this.destroying) return;
-    this.retryTimer = setTimeout(() => {
-      this.retryTimer = undefined;
-      for (const id of Array.from(this.pendingRemovals))
-        if (!this.rooms.has(id)) void this.removeSnapshot(id);
-        else this.pendingRemovals.delete(id);
-      void this.flush();
-    }, this.snapshotRetryMs);
-    this.retryTimer.unref?.();
-  }
-
-  /** 스냅샷을 지운다. 실패하면 다시 시도 목록에 넣는다 */
-  private async removeSnapshot(roomId: Id, retry = true): Promise<void> {
-    if (!this.snapshots?.enabled) return;
-    const ok = await this.snapshots.remove(roomId);
-    if (ok || this.rooms.has(roomId)) {
-      this.pendingRemovals.delete(roomId);
-      return;
-    }
-    this.pendingRemovals.add(roomId);
-    if (retry) this.scheduleRetry();
-  }
-
-  private markDirty(roomId: Id): void {
-    if (!this.snapshots?.enabled || !this.rooms.has(roomId)) return;
-    this.dirty.add(roomId);
-    if (this.flushScheduled) return;
-    this.flushScheduled = true;
-    setImmediate(() => void this.flush());
-  }
-
-  private async flush(): Promise<void> {
-    this.flushScheduled = false;
-    if (!this.snapshots?.enabled) return;
-    const ids = Array.from(this.dirty);
-    this.dirty.clear();
-    await Promise.all(
-      ids.map(async (id) => {
-        const room = this.rooms.get(id);
-        if (!room) return;
-        const ok = await this.snapshots!.save(id, serializeRoom(room));
-        if (!ok) {
-          // 저장 실패: 다음 변경이 없어도 다시 쓴다(리뷰 S8)
-          if (this.rooms.has(id)) this.dirty.add(id);
-          this.scheduleRetry();
-        } else if (!this.rooms.has(id)) {
-          // 저장하는 동안 방이 지워졌다: 방금 쓴 키를 다시 지운다
-          await this.removeSnapshot(id);
-        }
-      }),
-    );
   }
 
   /** 단계 전이 시작. 이미 진행 중이면 false */
@@ -534,7 +477,7 @@ export class RoomStoreService
 
     this.rooms.set(roomId, room);
     // 같은 id 의 옛 방 삭제가 밀려 있으면 취소한다(새 방 저장이 키를 덮는다)
-    this.pendingRemovals.delete(roomId);
+    this.snapshotWriter.cancelRemoval(roomId);
     this.finishedRooms.delete(roomId);
     this.logger.log(
       `Created new room: ${roomId}, stage: ${room.stage} ${JSON.stringify(
@@ -561,9 +504,9 @@ export class RoomStoreService
     const deleted = this.rooms.delete(roomId);
     this.lastSeen.delete(roomId);
     if (this.restoreUncertain) this.deletedDuringRestore.add(roomId);
-    this.dirty.delete(roomId);
+    this.snapshotWriter.forget(roomId);
     this.transitioning.delete(roomId);
-    void this.removeSnapshot(roomId);
+    void this.snapshotWriter.remove(roomId);
     if (deleted) {
       this.logger.log(`Deleted room: ${roomId}`);
     }
@@ -576,7 +519,7 @@ export class RoomStoreService
   bump(room: RoomStore): void {
     room.version += 1;
     room.updatedAt = Date.now();
-    this.markDirty(room.roomId);
+    this.snapshotWriter.markDirty(room.roomId);
   }
 
   /**
@@ -1029,7 +972,7 @@ export class RoomStoreService
       // 메모리에 없어도(복원 실패 등) 스냅샷이 남아 있을 수 있다. 다음 재시작에 되살아나지 않게 지운다(리뷰 S3)
       if (dissolve) {
         if (this.restoreUncertain) this.deletedDuringRestore.add(roomId);
-        void this.removeSnapshot(roomId);
+        void this.snapshotWriter.remove(roomId);
       }
       return 'noop';
     }
