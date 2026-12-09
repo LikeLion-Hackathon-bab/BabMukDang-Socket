@@ -27,11 +27,9 @@ export default tseslint.config(
   {
     rules: {
       '@typescript-eslint/no-explicit-any': 'off',
-      '@typescript-eslint/no-floating-promises': 'warn',
-      '@typescript-eslint/no-unsafe-argument': 'warn',
-      '@typescript-eslint/no-unsafe-member-access': 'warn',
-      '@typescript-eslint/no-unsafe-return': 'warn',
-      '@typescript-eslint/no-unsafe-assignment': 'warn',
+      // no-floating-promises·no-unsafe-* 는 recommendedTypeChecked 기본값(error)을 쓴다.
+      // 이미 있던 위반은 eslint-suppressions.json 에 파일·규칙별 개수로 묶어 두었다.
+      // 새 위반은 바로 실패한다. 고치면 `npm run lint:prune` 으로 개수를 줄인다
       'prettier/prettier': [
         'error',
         {
