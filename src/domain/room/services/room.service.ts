@@ -73,11 +73,26 @@ export function toDissolveReason(value: unknown): DissolveReason {
   return value === 'announcement-canceled' ? value : 'participant-left';
 }
 
+/** 운영 카운트다운(ms). 화면의 'n초 후 이동'과 같은 값이어야 한다(Client READY_COUNTDOWN_SEC) */
+export const DEFAULT_READY_COUNTDOWN_MS = 2000;
+
+/**
+ * 카운트다운 길이. 시험(NODE_ENV=test, Jest 가 넣음)에서만 ROOM_READY_COUNTDOWN_MS 로 줄일 수 있다.
+ * 운영에서 이 값을 바꾸면 화면 숫자와 어긋나므로 환경 변수를 읽지 않고 기본값을 쓴다.
+ */
+export function readyCountdownMs(env: NodeJS.ProcessEnv = process.env): number {
+  if (env.NODE_ENV !== 'test') return DEFAULT_READY_COUNTDOWN_MS;
+  const raw = env.ROOM_READY_COUNTDOWN_MS;
+  if (raw === undefined || raw.trim() === '') return DEFAULT_READY_COUNTDOWN_MS;
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : DEFAULT_READY_COUNTDOWN_MS;
+}
+
 /**
  * 전원 준비 뒤 다음 단계로 넘어가기까지 기다리는 시간(ms).
- * 그사이 준비를 풀면 넘어가지 않는다. 화면의 'n초 후 이동'과 같은 값이어야 한다(Client READY_COUNTDOWN_SEC).
+ * 그사이 준비를 풀면 넘어가지 않는다. 운영은 DEFAULT_READY_COUNTDOWN_MS 그대로다.
  */
-export const READY_COUNTDOWN_MS = 2000;
+export const READY_COUNTDOWN_MS = readyCountdownMs();
 
 /** namespace 모듈이 방 저장소에 주는 스냅샷 키 접두어 토큰 */
 export const ROOM_NAMESPACE_PREFIX = 'ROOM_NAMESPACE_PREFIX';
