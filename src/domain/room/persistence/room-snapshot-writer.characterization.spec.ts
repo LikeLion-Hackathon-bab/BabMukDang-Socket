@@ -153,4 +153,24 @@ describe('방 스냅샷 쓰기 고정 시험', () => {
       'save announcement:1 location ok',
     ]);
   });
+
+  it('삭제가 밀린 id 로 새 방이 생기면 그 삭제를 취소해 종료 때 새 방 스냅샷을 지우지 않는다', async () => {
+    const snap = new RecordingStore();
+    const s = make(snap);
+    seed(s, 'announcement:1');
+    await tick();
+    snap.failRemoves = 1;
+    s.deleteRoom('announcement:1');
+    await tick();
+    seed(s, 'announcement:1');
+    await tick();
+    await s.onModuleDestroy();
+    await wait(60);
+    expect(snap.calls).toEqual([
+      'save announcement:1 waiting ok',
+      'remove announcement:1 fail',
+      'save announcement:1 waiting ok',
+    ]);
+    expect(snap.data.has('announcement:1')).toBe(true);
+  });
 });
