@@ -66,10 +66,27 @@ describe('room lock (S1, S4)', () => {
     u1.socket.emit('vote-location', { candidateId: byName['cand-11'] });
     u2.socket.emit('vote-location', { candidateId: byName['cand-12'] });
     await sleep(300);
+    const readySince = Date.now();
     clients.forEach((c) => c.socket.emit('ready-state', { isReady: true }));
-    await sleep(500);
+    // 정해진 시간만큼 기다리지 않고, 서버가 3명 준비(카운트다운 시작)를 알린 직후에 표를 보낸다.
+    // 전에는 0.5초를 기다렸는데 시험 카운트다운도 0.5초(#259)라, 느린 CI 에서는 카운트다운이 먼저 끝나
+    // 표가 동점 재투표 라운드에 정상으로 들어갔다
+    await u3.waitFor<{ readyCount: number }>(
+      'ready-state-changed',
+      (p) => p.readyCount === 3,
+      6000,
+      readySince,
+    );
     const since = Date.now();
     u3.socket.emit('vote-location', { candidateId: byName['cand-12'] });
+    // 표가 카운트다운 중에 도착해 'locked' 로 거부됐는지 먼저 확인한다.
+    // 카운트다운이 끝난 뒤 도착했다면 여기서 실패해 원인이 바로 보인다
+    await u3.waitFor<{ reason: string }>(
+      'action-rejected',
+      (p) => p.reason === 'locked',
+      6000,
+      since,
+    );
     const st = await u1.waitFor<{ stage: string; reason?: string }>(
       'stage-changed',
       (p) => p.stage !== 'location-vote' || !!p.reason,
