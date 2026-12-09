@@ -57,7 +57,7 @@ describe('장소 후보의 식당 종류(placeTypeOfPayload)', () => {
 describe('장소 후보 저장(#176)', () => {
   const quiet = { log: () => {}, error: () => {}, warn: () => {} };
   function setup() {
-    const store = new RoomStoreService(quiet as never, {} as never);
+    const store = new RoomStoreService(quiet as never);
     const svc = new LocationService(store);
     const roomId = 'announcement:7';
     store.ensureRoom(roomId);

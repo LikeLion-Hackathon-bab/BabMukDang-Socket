@@ -27,10 +27,11 @@ describe('추천 AI 응답 읽기', () => {
   });
 
   it('추천 서버가 실패 응답을 주면 본문을 읽지 않고 빈 배열', async () => {
-    const store = new RoomStoreService(
-      { log: () => {}, error: () => {}, warn: () => {} } as never,
-      {} as never,
-    );
+    const store = new RoomStoreService({
+      log: () => {},
+      error: () => {},
+      warn: () => {},
+    } as never);
     store.seedFromAnnouncement('announcement:1', {
       participants: [{ userId: '1', userName: 'a' }],
       recentMenu: [],

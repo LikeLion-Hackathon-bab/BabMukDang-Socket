@@ -7,7 +7,7 @@ import { LocationHandlers } from './location.gateway';
 const quiet = { log: () => {}, error: () => {}, warn: () => {} };
 
 function setup() {
-  const store = new RoomStoreService(quiet as never, {} as never);
+  const store = new RoomStoreService(quiet as never);
   const service = new LocationService(store);
   const handlers = new LocationHandlers(quiet as never, service);
   const room: Array<{ ev: string; payload: any }> = [];

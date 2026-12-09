@@ -5,7 +5,7 @@ import { RoomStoreService } from 'src/domain/room/services/room.service';
 describe('TimeService.calculateFinalTime', () => {
   const quiet = { log: () => {}, error: () => {}, warn: () => {} };
   function finalTime(picks: Record<string, string[]>) {
-    const store = new RoomStoreService(quiet as never, {} as never);
+    const store = new RoomStoreService(quiet as never);
     const svc = new TimeService(store);
     const roomId = 'invitation:1';
     store.ensureRoom(roomId);
@@ -56,7 +56,7 @@ describe('TimeService.calculateFinalTime 지난 시각', () => {
   const quiet = { log: () => {}, error: () => {}, warn: () => {} };
   afterEach(() => jest.useRealTimers());
   function finalTime(date: string, picks: Record<string, string[]>) {
-    const store = new RoomStoreService(quiet as never, {} as never);
+    const store = new RoomStoreService(quiet as never);
     const svc = new TimeService(store);
     const roomId = 'invitation:1';
     store.ensureRoom(roomId);

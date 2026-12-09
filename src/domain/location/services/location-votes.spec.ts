@@ -13,7 +13,7 @@ const wire = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
 describe('장소 투표 직렬화', () => {
   function setup() {
-    const store = new RoomStoreService(quiet as never, {} as never);
+    const store = new RoomStoreService(quiet as never);
     const loc = new LocationService(store);
     const R = 'announcement:1';
     store.seedFromAnnouncement(R, {

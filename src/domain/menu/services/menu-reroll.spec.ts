@@ -5,7 +5,7 @@ import { MenuService } from './menu.service';
 const quiet = { log: () => {}, error: () => {}, warn: () => {} };
 
 function setup() {
-  const store = new RoomStoreService(quiet as never, {} as never);
+  const store = new RoomStoreService(quiet as never);
   const menu = new MenuService(store);
   // 추천 서버 대신 고정 목록(기본 메뉴판 FALLBACK_MENUS 만으로 채워진다)
   jest.spyOn(menu, 'getMenuRecommendation').mockResolvedValue([]);

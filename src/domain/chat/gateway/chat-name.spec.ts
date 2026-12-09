@@ -6,7 +6,7 @@ import { ChatHandlers } from './chat.gateway';
 const quiet = { log: () => {}, error: () => {}, warn: () => {} };
 
 function setup() {
-  const store = new RoomStoreService(quiet as never, {} as never);
+  const store = new RoomStoreService(quiet as never);
   const chat = new ChatHandlers(quiet as never, store);
   const R = 'announcement:1';
   store.seedFromAnnouncement(R, {

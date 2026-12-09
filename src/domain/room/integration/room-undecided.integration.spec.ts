@@ -92,7 +92,7 @@ afterEach(() => {
 
 describe('V1-4 메뉴가 정해지지 않으면 식당 단계로 가지 않는다', () => {
   it('아무도 고르지 않고 모두 준비하면 메뉴 단계에서 다시 고르게 한다', async () => {
-    const store = new RoomStoreService(quiet as never, serverService);
+    const store = new RoomStoreService(quiet as never);
     new MenuService(store);
     const ROOM = 'announcement:911';
     seed(store, ROOM, ['1', '2']);
@@ -111,7 +111,7 @@ describe('V1-4 메뉴가 정해지지 않으면 식당 단계로 가지 않는�
   });
 
   it('추천이 오기 전에 모두 준비해도 넘어가지 않고, 늦게 온 메뉴판은 메뉴 단계에만 보낸다', async () => {
-    const store = new RoomStoreService(quiet as never, serverService);
+    const store = new RoomStoreService(quiet as never);
     const menu = new MenuService(store);
     new RestaurantService(store);
     const ROOM = 'announcement:910';
@@ -144,7 +144,7 @@ describe('V1-4 메뉴가 정해지지 않으면 식당 단계로 가지 않는�
   });
 
   it('단계가 넘어간 뒤 끝난 추천은 메뉴판을 만들지도 보내지도 않는다', async () => {
-    const store = new RoomStoreService(quiet as never, serverService);
+    const store = new RoomStoreService(quiet as never);
     const menu = new MenuService(store);
     const ROOM = 'announcement:912';
     seed(store, ROOM, ['1', '2']);
@@ -166,7 +166,7 @@ describe('V1-4 메뉴가 정해지지 않으면 식당 단계로 가지 않는�
   });
 
   it('추천 서버가 답하지 않으면 제한 시간 뒤 기본 메뉴로 메뉴판을 만든다', async () => {
-    const store = new RoomStoreService(quiet as never, serverService);
+    const store = new RoomStoreService(quiet as never);
     const menu = new MenuService(store);
     menu.recommendTimeoutMs = 200;
     const ROOM = 'announcement:913';
@@ -187,7 +187,7 @@ describe('V1-4 메뉴가 정해지지 않으면 식당 단계로 가지 않는�
 
 describe('V1-1 동점 첫 후보가 확정값으로 남지 않는다', () => {
   it('잠금 거부 응답·카운트다운 취소 뒤·재접속 값에 동점 첫 후보가 없다', async () => {
-    const store = new RoomStoreService(quiet as never, serverService);
+    const store = new RoomStoreService(quiet as never);
     new MenuService(store);
     const ROOM = 'announcement:900';
     seed(store, ROOM, ['1', '2']);
@@ -215,7 +215,7 @@ describe('V1-1 동점 첫 후보가 확정값으로 남지 않는다', () => {
   });
 
   it('단독 1위는 그대로 확정값으로 보낸다', () => {
-    const store = new RoomStoreService(quiet as never, serverService);
+    const store = new RoomStoreService(quiet as never);
     new MenuService(store);
     const ROOM = 'announcement:902';
     seed(store, ROOM, ['1', '2']);
@@ -232,7 +232,7 @@ describe('V1-1 동점 첫 후보가 확정값으로 남지 않는다', () => {
 
 describe('V1-2 식당 검색 실패 뒤 첫 성공은 방 전체로', () => {
   it('실패 안내는 한 번, 다시 시도한 성공은 방 전체로 간다', async () => {
-    const store = new RoomStoreService(quiet as never, serverService);
+    const store = new RoomStoreService(quiet as never);
     // 이 시험은 실패 직후 다시 시도한 성공을 본다. 재검색 간격은 따로 시험한다
     new RestaurantService(store).searchRetryMs = 0;
     const ROOM = 'announcement:901';
@@ -284,7 +284,7 @@ describe('V1-2 식당 검색 실패 뒤 첫 성공은 방 전체로', () => {
 
 describe('장소 투표 초기 상태의 votes', () => {
   it('후보별 투표한 사람 배열로 보내 JSON 에서도 보인다', () => {
-    const store = new RoomStoreService(quiet as never, serverService);
+    const store = new RoomStoreService(quiet as never);
     new LocationService(store);
     const ROOM = 'announcement:903';
     seed(store, ROOM, ['1', '2']);
@@ -322,7 +322,7 @@ describe('장소 투표 초기 상태의 votes', () => {
 
 describe('재리뷰 N1·N2', () => {
   it('N1: 장소 후보 없이 모두 준비하면 장소 단계에 남는다', async () => {
-    const store = new RoomStoreService(quiet as never, serverService);
+    const store = new RoomStoreService(quiet as never);
     const loc = new LocationService(store);
     const ROOM = 'announcement:801';
     seed(store, ROOM, ['1', '2']);
@@ -351,7 +351,7 @@ describe('재리뷰 N1·N2', () => {
   });
 
   it('N2: 카운트다운 중 누가 나가 동점이 되면 첫 후보가 확정값으로 남지 않는다', async () => {
-    const store = new RoomStoreService(quiet as never, serverService);
+    const store = new RoomStoreService(quiet as never);
     const loc = new LocationService(store);
     const ROOM = 'announcement:802';
     seed(store, ROOM, ['1', '2', '3']);

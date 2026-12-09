@@ -74,10 +74,11 @@ describe('메뉴 투표 후보 거르기', () => {
   });
 
   it('메뉴 단계 초기 상태가 추천 서버 응답을 걸러서 투표에 올린다', async () => {
-    const store = new RoomStoreService(
-      { log: () => {}, error: () => {}, warn: () => {} } as never,
-      {} as never,
-    );
+    const store = new RoomStoreService({
+      log: () => {},
+      error: () => {},
+      warn: () => {},
+    } as never);
     store.seedFromAnnouncement('announcement:1', {
       participants: [{ userId: '1', userName: 'a' }],
       recentMenu: [],

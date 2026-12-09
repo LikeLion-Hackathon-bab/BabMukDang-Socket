@@ -58,7 +58,7 @@ function fakeServer() {
 
 describe('FU-1 메뉴 초기화 중 재접속', () => {
   it('두 번째 초기화가 메뉴판을 덮지 않고, 추천은 한 번만 부른다', async () => {
-    const store = new RoomStoreService(quiet as never, serverService);
+    const store = new RoomStoreService(quiet as never);
     const menu = new MenuService(store);
     const ROOM = 'announcement:200';
     seed(store, ROOM, ['1', '2']);
@@ -132,22 +132,12 @@ describe('FU-3 Redis 가 응답을 멈추면', () => {
 describe('복원 불확실 중 키도 못 읽을 때 (FU-4, FU-5, FU-6, FU-7)', () => {
   async function restarted() {
     const snap = new MemoryRoomSnapshotStore();
-    const a = new RoomStoreService(
-      quiet as never,
-      serverService,
-      snap,
-      'announcement:',
-    );
+    const a = new RoomStoreService(quiet as never, snap, 'announcement:');
     seed(a, 'announcement:300', ['1', '2', '3']);
     a.setStage('announcement:300', 'menu');
     seed(a, 'announcement:301', ['4', '5']);
     await a.onModuleDestroy();
-    const b = new RoomStoreService(
-      quiet as never,
-      serverService,
-      snap,
-      'announcement:',
-    );
+    const b = new RoomStoreService(quiet as never, snap, 'announcement:');
     b.restoreRetryMs = 100;
     snap.failLoads = 1;
     await b.onApplicationBootstrap();
@@ -204,7 +194,7 @@ describe('복원 불확실 중 키도 못 읽을 때 (FU-4, FU-5, FU-6, FU-7)', 
 
 describe('FU-8 장소 이름 검사', () => {
   it('공백뿐이거나 100자 넘는 검색어는 받지 않고, 앞뒤 공백은 지운다', () => {
-    const store = new RoomStoreService(quiet as never, serverService);
+    const store = new RoomStoreService(quiet as never);
     const svc = new LocationService(store);
     const ROOM = 'announcement:400';
     seed(store, ROOM, ['1']);
@@ -243,7 +233,7 @@ describe('완료 저장 앞뒤 (FU-8 persist, FU-9, FU-16, R-2)', () => {
     spring = new FakeSpring();
     process.env.SPRING_API_SERVER = (await spring.start()) + '/api/v1';
     process.env.ROOM_RESULT_KEY = QA_ENV.ROOM_RESULT_KEY;
-    const store = new RoomStoreService(quiet as never, serverService);
+    const store = new RoomStoreService(quiet as never);
     new LocationService(store);
     const { server, sent } = fakeServer();
     const h = new RoomHandlers(quiet as never, store, serverService);
@@ -351,7 +341,7 @@ describe('완료 저장 앞뒤 (FU-8 persist, FU-9, FU-16, R-2)', () => {
 
 describe('FU-11 나가기가 시드보다 먼저 오면', () => {
   it('그 사람을 넣는 늦은 시드가 다시 넣지 않는다', () => {
-    const store = new RoomStoreService(quiet as never, serverService);
+    const store = new RoomStoreService(quiet as never);
     const ROOM = 'announcement:700';
     seed(store, ROOM, ['1', '2']);
     expect(store.leaveRoom(ROOM, '3', false)).toBe('noop');

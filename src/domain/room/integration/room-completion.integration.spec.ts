@@ -30,7 +30,7 @@ async function setup() {
   const serverService = new ServerService(
     new HttpService(axios.create() as never),
   );
-  const store = new RoomStoreService(quietLogger as never, serverService);
+  const store = new RoomStoreService(quietLogger as never);
   store.seedFromAnnouncement(ROOM, {
     announcementId: '77',
     location: '마포',
@@ -240,7 +240,7 @@ async function makeInvitationRoom(INV: string, people: string[]) {
   const serverService = new ServerService(
     new HttpService(axios.create() as never),
   );
-  const store = new RoomStoreService(quietLogger as never, serverService);
+  const store = new RoomStoreService(quietLogger as never);
   store.seedFromInvitation(INV, {
     invitationId: INV.slice('invitation:'.length),
     participants: people.map((u) => ({

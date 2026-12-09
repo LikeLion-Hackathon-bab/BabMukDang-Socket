@@ -53,7 +53,7 @@ describe('RestaurantService 검색', () => {
   });
 
   function setup() {
-    const store = new RoomStoreService(quiet as never, {} as never);
+    const store = new RoomStoreService(quiet as never);
     const svc = new RestaurantService(store);
     const roomId = 'announcement:5';
     store.ensureRoom(roomId);

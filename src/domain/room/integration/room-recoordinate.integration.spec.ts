@@ -27,7 +27,7 @@ const serverService = new ServerService(
 type Sent = { to: string; ev: string; payload: any };
 
 function setup() {
-  const store = new RoomStoreService(quiet as never, serverService);
+  const store = new RoomStoreService(quiet as never);
   store.stageTimerMs = 180_000;
   const sent: Sent[] = [];
   const server = {
