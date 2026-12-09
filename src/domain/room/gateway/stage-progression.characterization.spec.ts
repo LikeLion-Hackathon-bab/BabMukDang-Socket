@@ -20,7 +20,7 @@ function setup(kind: 'announcement' | 'invitation', stage: string) {
     warn: (m: string) => lines.push(['warn', m]),
     error: (m: string) => lines.push(['error', m]),
   };
-  const store = new RoomStoreService(logger as never, {} as never);
+  const store = new RoomStoreService(logger as never);
   store.stageTimerMs = 60_000;
   store.lastStageGraceMs = 30_000;
   const roomId = kind === 'invitation' ? 'invitation:7' : 'announcement:7';

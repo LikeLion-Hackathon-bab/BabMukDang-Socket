@@ -13,7 +13,6 @@ const flush = () => new Promise<void>((r) => setImmediate(r));
 function makeStore(snap: MemoryRoomSnapshotStore, invitation = false) {
   return new RoomStoreService(
     logger,
-    {} as never,
     snap,
     invitation ? 'invitation:' : 'announcement:',
   );

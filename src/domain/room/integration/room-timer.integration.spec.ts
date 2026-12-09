@@ -32,7 +32,7 @@ const serverService = new ServerService(
 
 type Sent = { to: string; ev: string; payload: any };
 function setup(timerMs = 300) {
-  const store = new RoomStoreService(quiet as never, serverService);
+  const store = new RoomStoreService(quiet as never);
   store.stageTimerMs = timerMs;
   store.stageExtendMs = 500;
   store.lastStageGraceMs = 300;
@@ -414,7 +414,7 @@ describe('단계 마감 타이머', () => {
   });
 
   it('단계마다 기본 시간이 다르고, 설정으로 덮어쓸 수 있다', () => {
-    const store = new RoomStoreService(quiet as never, serverService);
+    const store = new RoomStoreService(quiet as never);
     store.stageTimerMs = undefined;
     expect(store.stageDurationMs('date')).toBe(60_000);
     expect(store.stageDurationMs('time')).toBe(45_000);

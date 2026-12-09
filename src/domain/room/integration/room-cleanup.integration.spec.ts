@@ -27,7 +27,7 @@ const quiet = {
 const MIN = 60_000;
 
 function seeded(stage: 'finish' | 'menu') {
-  const store = new RoomStoreService(quiet as never, {} as never);
+  const store = new RoomStoreService(quiet as never);
   const R = 'announcement:1';
   store.seedFromAnnouncement(R, {
     announcementId: '1',

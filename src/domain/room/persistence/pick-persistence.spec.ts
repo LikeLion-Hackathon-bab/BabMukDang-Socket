@@ -12,12 +12,7 @@ const ROOM = 'announcement:9';
 
 function setup(stage: 'menu' | 'exclude-menu' | 'restaurant') {
   const snap = new MemoryRoomSnapshotStore();
-  const store = new RoomStoreService(
-    logger,
-    {} as never,
-    snap,
-    'announcement:',
-  );
+  const store = new RoomStoreService(logger, snap, 'announcement:');
   store.ensureRoom(ROOM);
   store.setStage(ROOM, stage);
   return { snap, store };
@@ -99,12 +94,7 @@ describe('선택 상태 저장(#75)', () => {
     svc.selectMenu(ROOM, 'u2', '초밥');
     await flush();
     await flush();
-    const next = new RoomStoreService(
-      logger,
-      {} as never,
-      snap,
-      'announcement:',
-    );
+    const next = new RoomStoreService(logger, snap, 'announcement:');
     await next.onApplicationBootstrap();
     const room = next.getRoom(ROOM);
     expect(room?.stage).toBe('menu');

@@ -40,8 +40,6 @@ function toRestaurant(doc: KakaoPlaceDoc, pinned = false): Restaurant {
 @Injectable()
 export class RestaurantService extends BaseService<RestaurantStore> {
   private readonly logger = new Logger(RestaurantService.name);
-  /** 방별 진행 중인 초기화(Kakao 검색) */
-  private readonly inflight = new Map<string, Promise<RestaurantStore>>();
   /** 검색 실패를 방 전체에 알렸고 아직 성공하지 못한 방 */
   private readonly searchFailed = new Set<string>();
   /** 검색이 실패한 시각. 이 간격 안에는 다시 검색하지 않는다(재접속·sync-room 반복으로 할당량을 쓰지 않게) */

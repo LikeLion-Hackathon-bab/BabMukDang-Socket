@@ -90,7 +90,7 @@ describe('room lock (S1, S4)', () => {
     process.env.ROOM_RESULT_KEY = QA_ENV.ROOM_RESULT_KEY;
     try {
       const ss = new ServerService(new HttpService(axios.create() as never));
-      const store = new RoomStoreService(quiet as never, ss);
+      const store = new RoomStoreService(quiet as never);
       const ROOM = 'announcement:77';
       store.seedFromAnnouncement(ROOM, {
         announcementId: '77',

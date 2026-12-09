@@ -30,16 +30,9 @@ export function roomNamespaceProviders(
   return [
     {
       provide: token,
-      useFactory: (
-        logger: WsLogger,
-        serverService: ServerService,
-        snapshots?: RoomSnapshotStore,
-      ) => new RoomStoreService(logger, serverService, snapshots, `${kind}:`),
-      inject: [
-        WsLogger,
-        ServerService,
-        { token: ROOM_SNAPSHOT_STORE, optional: true },
-      ],
+      useFactory: (logger: WsLogger, snapshots?: RoomSnapshotStore) =>
+        new RoomStoreService(logger, snapshots, `${kind}:`),
+      inject: [WsLogger, { token: ROOM_SNAPSHOT_STORE, optional: true }],
     },
     { provide: RoomStoreService, useExisting: token },
     ServerService,

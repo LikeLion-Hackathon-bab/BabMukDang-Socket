@@ -22,7 +22,7 @@ describe('방 시드의 참여자 음식 취향', () => {
   };
 
   it('Spring 이 보낸 취향을 참여자별로 담고, 없는 사람은 비운다', () => {
-    const store = new RoomStoreService(quiet as never, {} as never);
+    const store = new RoomStoreService(quiet as never);
     store.seedFromAnnouncement('announcement:1', dto as never);
     const room = store.getRoom('announcement:1')!;
     expect(room.tastes?.get('1')).toEqual({
@@ -37,7 +37,7 @@ describe('방 시드의 참여자 음식 취향', () => {
   });
 
   it('나중에 들어온 사람의 취향도 더하고, 저장했다 읽어도 남는다', () => {
-    const store = new RoomStoreService(quiet as never, {} as never);
+    const store = new RoomStoreService(quiet as never);
     store.seedFromAnnouncement('announcement:1', {
       ...dto,
       participants: [dto.participants[0]],
@@ -71,7 +71,7 @@ describe('방 시드의 참여자 음식 취향', () => {
   });
 
   it('명단이 같아도 새로 온 취향은 저장하고, 있던 사람 취향도 새 값으로 바꾼다', () => {
-    const store = new RoomStoreService(quiet as never, {} as never);
+    const store = new RoomStoreService(quiet as never);
     store.seedFromAnnouncement('announcement:2', {
       ...dto,
       recentMenu: dto.recentMenu.map((r) => ({ userId: r.userId, menu: [] })),

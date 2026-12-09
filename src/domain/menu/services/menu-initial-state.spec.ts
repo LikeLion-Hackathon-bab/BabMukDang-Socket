@@ -34,7 +34,7 @@ describe('MenuService request-initial-state', () => {
 
   it('약속 장소가 식당이면 메뉴판 첫 상태에 장소 참조·종류를 싣고 그 종류 메뉴를 먼저 올린다', async () => {
     const quiet = { log: () => {}, error: () => {}, warn: () => {} };
-    const store = new RoomStoreService(quiet as never, {} as never);
+    const store = new RoomStoreService(quiet as never);
     const roomId = 'announcement:9';
     store.ensureRoom(roomId);
     store.getFinalState(roomId)!.location = {
@@ -77,7 +77,7 @@ describe('MenuService request-initial-state', () => {
   it('참여자 중 알레르기를 등록한 사람이 있을 때만 allergyFiltered 를 싣는다(누군지는 안 보냄)', async () => {
     const quiet = { log: () => {}, error: () => {}, warn: () => {} };
     const run = async (allergies: string[]) => {
-      const store = new RoomStoreService(quiet as never, {} as never);
+      const store = new RoomStoreService(quiet as never);
       const roomId = 'announcement:10';
       store.ensureRoom(roomId);
       store.addParticipant(roomId, 'u1', '김민지');

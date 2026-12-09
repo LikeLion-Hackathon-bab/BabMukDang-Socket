@@ -101,7 +101,7 @@ async function setupSave(status: number, delayMs = 0) {
   const serverService = new ServerService(
     new HttpService(axios.create() as never),
   );
-  const store = new RoomStoreService(quietLogger as never, serverService);
+  const store = new RoomStoreService(quietLogger as never);
   const ROOM = 'announcement:81';
   seedThree(store, ROOM, ['1', '2', '3']);
   store.setStage(ROOM, 'restaurant');
@@ -270,7 +270,7 @@ describe('409 채택값 (R2-9, R2-13)', () => {
     const serverService = new ServerService(
       new HttpService(axios.create() as never),
     );
-    const store = new RoomStoreService(quietLogger as never, serverService);
+    const store = new RoomStoreService(quietLogger as never);
     const server = {
       to: () => ({ emit: () => {} }),
     } as unknown as Server;
@@ -361,12 +361,8 @@ describe('409 채택값 (R2-9, R2-13)', () => {
 });
 
 describe('방 저장소 (R2-5, R2-11, R2-12, S3-(4), R2-6)', () => {
-  const serverService = new ServerService(
-    new HttpService(axios.create() as never),
-  );
-
   it('R2-5: 나간 직후 늦게 온 권위 시드는 나간 사람을 다시 넣지 않는다. 창이 지나면 넣는다', async () => {
-    const store = new RoomStoreService(quietLogger as never, serverService);
+    const store = new RoomStoreService(quietLogger as never);
     store.departedWindowMs = 200;
     const ROOM = 'announcement:90';
     seedThree(store, ROOM, ['1', '2', '3']);
@@ -395,29 +391,19 @@ describe('방 저장소 (R2-5, R2-11, R2-12, S3-(4), R2-6)', () => {
 
   it('R2-5: departed 는 스냅샷에 들어가 재시작 뒤에도 유지된다', async () => {
     const snap = new MemoryRoomSnapshotStore();
-    const a = new RoomStoreService(
-      quietLogger as never,
-      serverService,
-      snap,
-      'announcement:',
-    );
+    const a = new RoomStoreService(quietLogger as never, snap, 'announcement:');
     const ROOM = 'announcement:91';
     seedThree(a, ROOM, ['1', '2', '3']);
     a.leaveRoom(ROOM, '3', false);
     await a.onModuleDestroy();
-    const b = new RoomStoreService(
-      quietLogger as never,
-      serverService,
-      snap,
-      'announcement:',
-    );
+    const b = new RoomStoreService(quietLogger as never, snap, 'announcement:');
     await b.onApplicationBootstrap();
     seedThree(b, ROOM, ['1', '2', '3']);
     expect(b.canJoin(ROOM, '3')).toBe(false);
   });
 
   it('R2-12: 이미 준비한 사람이 다시 준비를 보내도 카운트다운을 다시 시작하지 않는다', () => {
-    const store = new RoomStoreService(quietLogger as never, serverService);
+    const store = new RoomStoreService(quietLogger as never);
     const ROOM = 'announcement:92';
     seedThree(store, ROOM, ['1', '2']);
     store.updateParticipantReadyState(ROOM, '1', true);
@@ -433,7 +419,6 @@ describe('방 저장소 (R2-5, R2-11, R2-12, S3-(4), R2-6)', () => {
     const snap = new MemoryRoomSnapshotStore();
     const store = new RoomStoreService(
       quietLogger as never,
-      serverService,
       snap,
       'announcement:',
     );
@@ -451,23 +436,13 @@ describe('방 저장소 (R2-5, R2-11, R2-12, S3-(4), R2-6)', () => {
 
   it('S3-(4): 기동 복원이 실패하면 시드·나가기 전에 그 방 키를 읽고, 뒤에서 전체 복원을 다시 한다', async () => {
     const snap = new MemoryRoomSnapshotStore();
-    const a = new RoomStoreService(
-      quietLogger as never,
-      serverService,
-      snap,
-      'announcement:',
-    );
+    const a = new RoomStoreService(quietLogger as never, snap, 'announcement:');
     seedThree(a, 'announcement:94', ['1', '2', '3']);
     seedThree(a, 'announcement:95', ['4', '5']);
     a.setStage('announcement:94', 'menu');
     await a.onModuleDestroy();
 
-    const b = new RoomStoreService(
-      quietLogger as never,
-      serverService,
-      snap,
-      'announcement:',
-    );
+    const b = new RoomStoreService(quietLogger as never, snap, 'announcement:');
     b.restoreRetryMs = 150;
     snap.failLoads = 1;
     await b.onApplicationBootstrap();
@@ -487,22 +462,12 @@ describe('방 저장소 (R2-5, R2-11, R2-12, S3-(4), R2-6)', () => {
 
   it('R2-6: finish 스냅샷은 버리지만 끝난 방으로 기억한다', async () => {
     const snap = new MemoryRoomSnapshotStore();
-    const a = new RoomStoreService(
-      quietLogger as never,
-      serverService,
-      snap,
-      'announcement:',
-    );
+    const a = new RoomStoreService(quietLogger as never, snap, 'announcement:');
     const ROOM = 'announcement:96';
     seedThree(a, ROOM, ['1', '2']);
     a.setStage(ROOM, 'finish');
     snap.data.set(ROOM, serializeRoom(a.getRoom(ROOM)!));
-    const b = new RoomStoreService(
-      quietLogger as never,
-      serverService,
-      snap,
-      'announcement:',
-    );
+    const b = new RoomStoreService(quietLogger as never, snap, 'announcement:');
     await b.onApplicationBootstrap();
     expect(b.getRoom(ROOM)).toBeUndefined();
     expect(b.isFinished(ROOM, '1')).toBe(true);
@@ -514,7 +479,7 @@ describe('방 저장소 (R2-5, R2-11, R2-12, S3-(4), R2-6)', () => {
   });
 
   it('R2-6: 끝난 방에 연결하면 Room finished 와 reason 을 준다', async () => {
-    const store = new RoomStoreService(quietLogger as never, serverService);
+    const store = new RoomStoreService(quietLogger as never);
     store.markFinished('announcement:97', ['1']);
     const socket = { data: {}, join: jest.fn() } as unknown as Socket;
     const next = jest.fn();
@@ -558,7 +523,7 @@ describe('게이트웨이 응답 범위 (R2-7, R2-8)', () => {
   }
 
   it('R2-7: 저장 대기 중 재접속하면 준비 해제가 거부되므로 방 전체에 방송하지 않는다', () => {
-    const store = new RoomStoreService(quietLogger as never, serverService);
+    const store = new RoomStoreService(quietLogger as never);
     const ROOM = 'announcement:100';
     seedThree(store, ROOM, ['1', '2', '3']);
     ['1', '2', '3'].forEach((u) =>
@@ -582,7 +547,7 @@ describe('게이트웨이 응답 범위 (R2-7, R2-8)', () => {
   });
 
   it('R2-8: 잠금 거부는 보낸 사람에게만 action-rejected 와 현재 단계 상태를 보낸다', () => {
-    const store = new RoomStoreService(quietLogger as never, serverService);
+    const store = new RoomStoreService(quietLogger as never);
     new LocationService(store);
     const ROOM = 'announcement:101';
     seedThree(store, ROOM, ['1', '2']);
@@ -610,7 +575,7 @@ describe('게이트웨이 응답 범위 (R2-7, R2-8)', () => {
   });
 
   it('지나간 단계의 표는 잠금이 아니어도 거절하고 보낸 사람에게만 알린다', () => {
-    const store = new RoomStoreService(quietLogger as never, serverService);
+    const store = new RoomStoreService(quietLogger as never);
     new LocationService(store);
     const ROOM = 'announcement:102';
     seedThree(store, ROOM, ['1', '2']);

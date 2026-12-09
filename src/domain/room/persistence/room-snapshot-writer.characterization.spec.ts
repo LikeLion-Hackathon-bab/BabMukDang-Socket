@@ -30,7 +30,7 @@ class RecordingStore extends MemoryRoomSnapshotStore {
 }
 
 function make(snap: RecordingStore) {
-  const s = new RoomStoreService(logger, {} as never, snap, 'announcement:');
+  const s = new RoomStoreService(logger, snap, 'announcement:');
   s.snapshotRetryMs = 20;
   return s;
 }

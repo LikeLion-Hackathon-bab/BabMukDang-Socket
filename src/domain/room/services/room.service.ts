@@ -20,7 +20,6 @@ import {
   AnnouncementStage,
   InvitationStage,
 } from 'src/domain/common/types/stage';
-import { ServerService } from './server.service';
 import { clearUndecidedFinal } from './stage-outcome';
 import {
   fillNewRoom,
@@ -199,7 +198,6 @@ export class RoomStoreService
 
   constructor(
     private readonly logger: WsLogger,
-    private readonly serverService: ServerService,
     @Optional()
     @Inject(ROOM_SNAPSHOT_STORE)
     private readonly snapshots?: RoomSnapshotStore,

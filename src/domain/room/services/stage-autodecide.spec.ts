@@ -20,7 +20,7 @@ import type { RoomStore } from '../types/room.type';
 const logger = { log: () => {}, error: () => {}, warn: () => {} } as never;
 
 function setup(kind: 'invitation' | 'announcement', stage: string, id = 5) {
-  const store = new RoomStoreService(logger, {} as never);
+  const store = new RoomStoreService(logger);
   const roomId = `${kind}:${id}`;
   if (kind === 'invitation')
     store.seedFromInvitation(roomId, {
@@ -332,7 +332,7 @@ describe('#187 autoDecide 단위', () => {
   const night = Date.parse('2026-12-05T13:30:00Z');
 
   function bare(): RoomStore {
-    const store = new RoomStoreService(logger, {} as never);
+    const store = new RoomStoreService(logger);
     store.seedFromInvitation('invitation:9', {
       participants: [],
       recentMenu: [],

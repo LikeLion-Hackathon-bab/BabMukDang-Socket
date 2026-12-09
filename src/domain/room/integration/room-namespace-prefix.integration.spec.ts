@@ -25,7 +25,7 @@ describe('namespace 별 방 저장소 접두어', () => {
       ['announcement:', 'announcement:801'],
       ['invitation:', 'invitation:802'],
     ] as const) {
-      const before = new RoomStoreService(quiet, {} as never, snap, prefix);
+      const before = new RoomStoreService(quiet, snap, prefix);
       before.addParticipant(roomId, '1', 'u1');
       await before.onModuleDestroy();
     }

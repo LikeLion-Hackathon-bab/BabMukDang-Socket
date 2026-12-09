@@ -10,7 +10,7 @@ import {
 const logger = { log: () => {}, error: () => {} } as never;
 
 function setup(kind: 'invitation' | 'announcement', stage: string) {
-  const store = new RoomStoreService(logger, {} as never);
+  const store = new RoomStoreService(logger);
   const roomId = `${kind}:5`;
   if (kind === 'invitation')
     store.seedFromInvitation(roomId, {
@@ -162,7 +162,7 @@ describe('F55·F60 단계 결과 미확정 시 재선택', () => {
   });
 
   it('장소 투표 동점 판정과 단독 1위', () => {
-    const store = new RoomStoreService(logger, {} as never);
+    const store = new RoomStoreService(logger);
     store.seedFromAnnouncement('announcement:1', {
       participants: [],
       recentMenu: [],
@@ -186,7 +186,7 @@ describe('F55·F60 단계 결과 미확정 시 재선택', () => {
 
   // 같은 reason 으로 두 경우를 보내 Client 가 늘 '모두 가능한 시간대가 없다'를 띄우던 문제(#228)
   it('시간이 겹치지 않으면 no-common-time, 정한 날짜에 남은 시간이 없으면 no-time-left', () => {
-    const store = new RoomStoreService(logger, {} as never);
+    const store = new RoomStoreService(logger);
     store.seedFromInvitation('invitation:7', {
       participants: [],
       recentMenu: [],

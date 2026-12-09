@@ -41,7 +41,7 @@ describe('장소 대체 글자(V-06)', () => {
   });
 
   it('후보를 넣을 때 방의 만날 곳으로 대체 글자를 만든다', () => {
-    const store = new RoomStoreService(quiet as never, {} as never);
+    const store = new RoomStoreService(quiet as never);
     const svc = new LocationService(store);
     const roomId = 'announcement:61';
     store.ensureRoom(roomId);

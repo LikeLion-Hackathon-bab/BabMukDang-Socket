@@ -9,7 +9,7 @@ const quiet = { log: () => {}, error: () => {}, warn: () => {} };
 const R = 'invitation:1';
 
 function setup(users = ['1', '2']) {
-  const store = new RoomStoreService(quiet as never, {} as never);
+  const store = new RoomStoreService(quiet as never);
   const room = store.ensureRoom(R);
   for (const u of users) store.addParticipant(R, u, `u${u}`);
   return { store, room };
