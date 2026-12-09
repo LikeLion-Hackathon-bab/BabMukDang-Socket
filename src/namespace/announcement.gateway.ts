@@ -19,7 +19,6 @@ import { RoomNamespaceGateway } from './room-namespace.gateway';
 export class AnnouncementGateway extends RoomNamespaceGateway {
   protected readonly kind = 'announcement';
   protected readonly stageMap = AnnouncementStageMap;
-  protected readonly echoJoinToSelf = false;
 
   protected startAutoProgress(server: Server): void {
     this.room.handleAutoProgressAnnouncement(server);

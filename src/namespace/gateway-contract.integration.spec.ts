@@ -3,7 +3,7 @@
  * 두 게이트웨이의 공통 코드를 한곳으로 모을 때 화면이 받는 것이 바뀌지 않았는지 보는 시험이다.
  *  (c1) 받는 이벤트 이름 목록. 같은 이름이 두 번 등록되지 않는다(상속하면 두 번 걸릴 수 있다)
  *  (c2) 연결 직후 보내는 이벤트 순서와 값의 모양
- *  (c3) 다른 사람이 들어오고 나갈 때 보내는 이벤트(초대는 들어온 사람에게도 join-room)
+ *  (c3) 다른 사람이 들어오고 나갈 때 보내는 이벤트(join-room 은 남은 사람에게만. 들어온 사람은 initial-state-response 로 받는다)
  *  (c4) 잘못된 입력은 처리하지 않고 action-rejected(invalid), 채팅 ack 는 {ok:false}
  *  (c5) 연결 거절 문구(토큰 없음, 들어갈 방 없음)와 roomId 없이 붙으면 내 방을 찾아 줌
  */
@@ -92,7 +92,6 @@ const NAMESPACES = [
     seed: (port: number, id: string, users: string[]) =>
       seedAnnouncement(port, id, users),
     initialKeys: ['locationInitial', 'meetingAt', 'participants'],
-    selfJoinRoom: false,
   },
   {
     ns: 'invitation',
@@ -100,7 +99,6 @@ const NAMESPACES = [
     events: [...COMMON_EVENTS, 'pick-dates', 'pick-times'].sort(),
     seed: seedInvitation,
     initialKeys: ['participants'],
-    selfJoinRoom: true,
   },
 ] as const;
 
@@ -143,10 +141,8 @@ describe('namespace gateway socket contract', () => {
       await sleep(150);
       const names = a.events.map((e) => e.ev);
       expect(names.slice(0, CONNECT_SEQUENCE.length)).toEqual(CONNECT_SEQUENCE);
-      // 초대방은 들어온 사람에게도 join-room 을 보낸다(공고방은 남은 사람에게만)
-      expect(names.filter((n) => n === 'join-room').length).toBe(
-        spec.selfJoinRoom ? 1 : 0,
-      );
+      // join-room 은 남은 사람에게만 보낸다. 들어온 사람은 initial-state-response 의 명단을 쓴다(#261)
+      expect(names.filter((n) => n === 'join-room')).toHaveLength(0);
 
       expect(a.of('chat-messages')[0]).toEqual([]);
       expect(a.of('chat-features')[0]).toEqual({ ack: true, lastSeq: 0 });
@@ -184,7 +180,7 @@ describe('namespace gateway socket contract', () => {
       expect(joined.map((p) => p.userId).sort()).toEqual(['1', '2']);
       await b.waitFor('ready-state-changed');
       await sleep(150);
-      expect(b.of('join-room').length).toBe(spec.selfJoinRoom ? 1 : 0);
+      expect(b.of('join-room')).toHaveLength(0);
 
       b.close();
       const left = await a.waitFor<Array<{ userId: string }>>('leave-room');

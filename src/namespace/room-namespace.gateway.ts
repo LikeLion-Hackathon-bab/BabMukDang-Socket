@@ -70,8 +70,6 @@ export abstract class RoomNamespaceGateway
   protected abstract readonly kind: RoomKind;
   /** 재조율(recoordinate)이 단계 앞뒤를 가리는 순서표 */
   protected abstract readonly stageMap: Record<string, number>;
-  /** 들어온 사람 자신에게도 join-room 을 보내는지(초대방은 보낸다) */
-  protected abstract readonly echoJoinToSelf: boolean;
 
   @WebSocketServer()
   server!: Server;
@@ -225,8 +223,8 @@ export abstract class RoomNamespaceGateway
         // 현재 단계 상태는 들어온 사람에게만 보낸다(남은 사람 화면은 이미 최신이다)
         this.roomService.getStageState(roomId, client.id);
 
-        // 방 참여 이벤트 발생
-        (this.echoJoinToSelf ? this.server : client)
+        // 이미 있던 사람에게 새 명단을 알린다. 들어온 사람은 위 initial-state-response 의 명단을 쓴다
+        client
           .to(roomId)
           .emit(
             'join-room',
