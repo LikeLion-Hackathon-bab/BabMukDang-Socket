@@ -1,4 +1,4 @@
-import { RoomStoreService } from '../services/room.service';
+import type { RoomStoreService } from '../services/room.service';
 
 /** 30초, 1분, 1분 30초 */
 export const durationLabel = (ms: number): string => {
