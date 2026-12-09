@@ -35,8 +35,6 @@ import { RoomNamespaceGateway } from './room-namespace.gateway';
 export class InvitationGateway extends RoomNamespaceGateway {
   protected readonly kind = 'invitation';
   protected readonly stageMap = InvitationStageMap;
-  // 예전부터 초대방은 들어온 사람에게도 명단을 보냈다. 화면 계약이라 그대로 둔다
-  protected readonly echoJoinToSelf = true;
 
   // 공통 생성자를 그대로 쓰려고 초대방에만 있는 핸들러는 속성으로 받는다
   @Inject(DateHandlers) private readonly date!: DateHandlers;
