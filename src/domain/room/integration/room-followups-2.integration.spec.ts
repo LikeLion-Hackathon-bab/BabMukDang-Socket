@@ -7,7 +7,7 @@ import axios from 'axios';
 import * as net from 'node:net';
 import type { AddressInfo } from 'node:net';
 import type { Server, Socket } from 'socket.io';
-import { RoomStoreService } from '../services/room.service';
+import { READY_COUNTDOWN_MS, RoomStoreService } from '../services/room.service';
 import { ServerService } from '../services/server.service';
 import { RoomHandlers } from '../gateway/room.gateway';
 import { MenuService } from 'src/domain/menu/services/menu.service';
@@ -316,7 +316,7 @@ describe('완료 저장 앞뒤 (FU-8 persist, FU-9, FU-16, R-2)', () => {
     };
     store.updateParticipantReadyState(ROOM, '1', true);
     store.updateParticipantReadyState(ROOM, '2', true);
-    await sleep(3400);
+    await sleep(READY_COUNTDOWN_MS + 1400);
     expect(sent.filter((s) => s.ev === 'final-state-response')).toHaveLength(0);
     const sc = sent.find((s) => s.ev === 'stage-changed')?.payload as {
       stage: string;
