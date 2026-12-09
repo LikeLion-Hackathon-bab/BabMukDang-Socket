@@ -11,7 +11,7 @@ import type { Server, Socket } from 'socket.io';
 import { validate } from 'class-validator';
 import { plainToInstance } from 'class-transformer';
 import { RoomStoreService } from '../services/room.service';
-import { ServerService } from '../services/server.service';
+import { RESULT_TIMEOUT_MS, ServerService } from '../services/server.service';
 import { RoomHandlers } from '../gateway/room.gateway';
 import { LocationService } from 'src/domain/location/services/location.service';
 import {
@@ -213,10 +213,10 @@ describe('S7 meeting-save-failed 의 이유와 재시도 가능 여부', () => {
     expect(ctx.store.getRoom(ctx.ROOM)).toBeUndefined();
   });
 
-  it('5초 안에 응답이 없으면 timeout, retryable', async () => {
-    ctx = await setupSave(204, 6000);
+  it('시간 제한(운영 5초) 안에 응답이 없으면 timeout, retryable', async () => {
+    ctx = await setupSave(204, RESULT_TIMEOUT_MS + 1000);
     ctx.complete();
-    await sleep(5600);
+    await sleep(RESULT_TIMEOUT_MS + 600);
     expect(ctx.failed()).toEqual([
       { reason: 'timeout', message: expect.any(String), retryable: true },
     ]);

@@ -8,7 +8,7 @@ import axios from 'axios';
 import type { INestApplication } from '@nestjs/common';
 import type { Server } from 'socket.io';
 import { READY_COUNTDOWN_MS, RoomStoreService } from '../services/room.service';
-import { ServerService } from '../services/server.service';
+import { RESULT_TIMEOUT_MS, ServerService } from '../services/server.service';
 import { RoomHandlers } from '../gateway/room.gateway';
 import { RestaurantService } from 'src/domain/restaurant/services/restaurant.service';
 import {
@@ -124,7 +124,8 @@ describe('room lock (S1, S4)', () => {
         store,
         ss,
       ).handleAutoProgressAnnouncement(server);
-      spring.delayMs = 3000;
+      // 시간 제한(운영 5초) 안에 끝나는 느린 저장
+      spring.delayMs = RESULT_TIMEOUT_MS - 500;
       users.forEach((u) => store.updateParticipantReadyState(ROOM, u, true));
       await sleep(READY_COUNTDOWN_MS + 300);
       expect(store.isLocked(ROOM)).toBe(true);
@@ -135,7 +136,7 @@ describe('room lock (S1, S4)', () => {
       store
         .getEventEmitter()
         .emit('request-final-state', { roomId: ROOM, stage: 'restaurant' });
-      await sleep(3500);
+      await sleep(RESULT_TIMEOUT_MS);
       expect(spring.calls.map((c) => c.restaurant)).toEqual(['A집']);
       expect(store.getStage(ROOM)).toBe('finish');
       expect(store.getFinalState(ROOM)?.restaurant?.label).toBe('A집');
