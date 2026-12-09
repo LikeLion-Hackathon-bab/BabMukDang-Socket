@@ -536,9 +536,12 @@ describe('단계 마감 타이머', () => {
     store.deleteRoom(ROOM);
 
     const other = setup(180_000).store;
+    // 스냅샷 하나 되살리기는 재시작 복원(RoomRestorer)이 가진다
     (
-      other as unknown as { restoreSnapshot(id: string, j: string): string }
-    ).restoreSnapshot(ROOM, json);
+      other as unknown as {
+        restorer: { restoreSnapshot(id: string, j: string): string };
+      }
+    ).restorer.restoreSnapshot(ROOM, json);
     const t = other.getStageTimer(ROOM);
     expect(t.stageSeq).toBe(room.stageSeq);
     expect(t.deadlineAt!).toBeGreaterThanOrEqual(Date.now() + 29_000);

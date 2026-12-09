@@ -37,11 +37,8 @@ import {
   ROOM_SNAPSHOT_STORE,
   type RoomSnapshotStore,
 } from '../persistence/room-snapshot.store';
-import {
-  deserializeRoom,
-  isNewerSnapshot,
-} from '../persistence/room-snapshot.codec';
 import { RoomSnapshotWriter } from './room-snapshot.writer';
+import { RoomRestorer } from './room-restorer';
 import {
   envSecondsOrUndefined,
   type ExtendResult,
@@ -100,25 +97,9 @@ export class RoomStoreService
    * 공고·초대 두 서비스가 차례로 기다리므로 서버 compose 의 socket 종료 대기(stop_grace_period 30s)가 그 합보다 길어야 한다.
    */
   shutdownWaitMs = 11_000;
-  /**
-   * 기동 때 전체 복원(loadAll)이 실패했는지. 그동안 오는 시드·나가기·연결은 해당 방 키를
-   * 먼저 읽어 확인하고, 뒤에서 전체 복원을 다시 시도한다(리뷰 S3-(4)).
-   */
-  private restoreUncertain = false;
-  private restoreTimer?: NodeJS.Timeout;
   /** 전체 복원 재시도 간격(처음). 실패할 때마다 두 배, 최대 restoreRetryMaxMs(FU-14) */
   restoreRetryMs = 5000;
   restoreRetryMaxMs = 60_000;
-  private restoreDelay = 0;
-  /**
-   * 복원 불확실 동안 지운 방. 늦게 끝난 전체 복원(MGET)이 되살리지 않게 한다(후속 리뷰 FU-5)
-   */
-  private readonly deletedDuringRestore = new Set<Id>();
-  /** 복원 불확실 동안 키를 읽지 못해 미룬 나가기. 방을 되살릴 때 적용한다(FU-6) */
-  private readonly pendingLeaves = new Map<
-    Id,
-    Array<{ userId: string; dissolve: boolean; reason?: DissolveReason }>
-  >();
   /**
    * 끝난 방(finish 도달 뒤 지움, 재시작 때 finish 스냅샷 버림). 재접속이 Forbidden 대신
    * 'room-finished' 이유를 받아 결과 화면으로 갈 수 있게 한다(재리뷰 R2-6). 메모리에만 둔다.
@@ -195,6 +176,20 @@ export class RoomStoreService
     getRoom: (roomId) => this.rooms.get(roomId),
     isStopping: () => this.destroying,
   });
+  /** 재시작 복원(전체 복원·실패 재시도·방 하나씩 읽기). 설정은 위 restoreRetryMs 등을 그대로 읽는다 */
+  private readonly restorer = new RoomRestorer(this, {
+    log: (message) => this.logger.log(message),
+    snapshots: () => this.snapshots,
+    prefix: () => this.namespacePrefix,
+    writer: () => this.snapshotWriter,
+    hasRoom: (roomId) => this.rooms.has(roomId),
+    putRoom: (room) => this.rooms.set(room.roomId, room),
+    scheduleDeadline: (room, ms) => this.clock.schedule(room, ms),
+    markFinished: (roomId, members) => this.markFinished(roomId, members),
+    leaveRoom: (roomId, userId, dissolve, reason) =>
+      this.leaveRoom(roomId, userId, dissolve, reason),
+    isStopping: () => this.destroying,
+  });
 
   constructor(
     private readonly logger: WsLogger,
@@ -217,141 +212,33 @@ export class RoomStoreService
   /** 앱이 연결을 받기 전에(listen 전) 저장된 방 상태를 되살린다 */
   async onApplicationBootstrap(): Promise<void> {
     this.startSweep();
-    const prefix = this.namespacePrefix;
-    if (!this.snapshots?.enabled || !prefix) return;
-    const saved = await this.snapshots.tryLoadAll(prefix);
-    if (!saved) {
-      this.restoreUncertain = true;
-      this.scheduleRestoreRetry();
-      return;
-    }
-    this.restoreEntries(saved, prefix);
-  }
-
-  private restoreEntries(saved: Array<[string, string]>, prefix: string) {
-    let restored = 0;
-    for (const [roomId, json] of saved)
-      if (this.restoreSnapshot(roomId, json) === 'restored') restored++;
-    if (restored > 0)
-      this.logger.log(`Restored ${restored} room(s) from snapshot (${prefix})`);
-  }
-
-  /** 스냅샷 하나를 메모리로 되살린다. 이미 있는 방·지우는 중인 방은 건드리지 않는다 */
-  private restoreSnapshot(
-    roomId: Id,
-    json: string,
-  ): 'restored' | 'finished' | 'skipped' {
-    if (
-      this.rooms.has(roomId) ||
-      this.snapshotWriter.isRemovalPending(roomId) ||
-      this.deletedDuringRestore.has(roomId)
-    )
-      return 'skipped';
-    const room = deserializeRoom(json);
-    if (!room || room.roomId !== roomId) {
-      // 옛 판(카카오 장소 이름·좌표를 담던 v1, #176)은 되살리지 않고 지운다.
-      // 더 새 판 스냅샷은 되돌린 배포라서 지우지 않는다(다시 앞으로 배포하면 방이 살아난다)
-      if (!room && !isNewerSnapshot(json))
-        void this.snapshotWriter.remove(roomId);
-      return 'skipped';
-    }
-    // finish 는 Spring 저장이 끝난 방이다. 지우다 실패해 남은 것이므로 되살리지 않는다(리뷰 S3)
-    if (room.stage === 'finish') {
-      this.markFinished(roomId, room.participants.keys());
-      void this.snapshotWriter.remove(roomId);
-      return 'finished';
-    }
-    // 준비 카운트다운 타이머는 프로세스와 함께 사라졌다.
-    // 클라이언트도 재연결 시 stage-changed 를 받아 준비를 해제하므로 서버도 맞춘다.
-    for (const p of room.participants.values()) p.ready = false;
-    this.rooms.set(roomId, room);
-    // 마감 타이머도 프로세스와 함께 사라졌다. 남은 시간으로 다시 건다(너무 짧으면 조금 늘린다)
-    if (room.deadlineAt !== undefined) {
-      const left = Math.max(
-        room.deadlineAt - Date.now(),
-        this.stageRestoreGraceMs,
-      );
-      room.deadlineAt = Date.now() + left;
-      this.clock.schedule(room, left);
-    }
-    // 키를 못 읽어 미뤄 둔 나가기를 이제 적용한다(FU-6)
-    const leaves = this.pendingLeaves.get(roomId);
-    this.pendingLeaves.delete(roomId);
-    for (const l of leaves ?? [])
-      this.leaveRoom(roomId, l.userId, l.dissolve, l.reason);
-    return this.rooms.has(roomId) ? 'restored' : 'skipped';
-  }
-
-  private scheduleRestoreRetry(): void {
-    if (this.restoreTimer || this.destroying) return;
-    this.restoreDelay = this.restoreDelay
-      ? Math.min(this.restoreDelay * 2, this.restoreRetryMaxMs)
-      : this.restoreRetryMs;
-    this.restoreTimer = setTimeout(() => {
-      this.restoreTimer = undefined;
-      void this.retryRestore();
-    }, this.restoreDelay);
-    this.restoreTimer.unref?.();
-  }
-
-  private async retryRestore(): Promise<void> {
-    const prefix = this.namespacePrefix;
-    if (!this.restoreUncertain || !prefix || !this.snapshots?.enabled) return;
-    const saved = await this.snapshots.tryLoadAll(prefix);
-    if (!saved) return this.scheduleRestoreRetry();
-    this.restoreEntries(saved, prefix);
-    this.restoreUncertain = false;
-    this.restoreDelay = 0;
-    this.deletedDuringRestore.clear();
-    // 스냅샷이 없던 방의 미룬 나가기는 할 일이 없다
-    this.pendingLeaves.clear();
+    await this.restorer.restoreAll();
   }
 
   /**
    * 전체 복원이 아직이면 이 방의 키를 먼저 읽어 되살린다. 시드·나가기·연결 전에 부른다.
    * 키를 읽지 못하면 'unavailable': 호출한 쪽은 새 방을 만들지 말고 나중에 다시 하게 한다(FU-4).
    */
-  async ensureRestored(roomId: Id): Promise<'ok' | 'unavailable'> {
-    if (!this.restoreUncertain || this.rooms.has(roomId)) return 'ok';
-    if (!this.snapshots?.enabled) return 'ok';
-    if (this.deletedDuringRestore.has(roomId)) return 'ok';
-    const json = await this.snapshots.get(roomId);
-    if (json === undefined) return 'unavailable';
-    if (typeof json === 'string') {
-      const r = this.restoreSnapshot(roomId, json);
-      if (r === 'restored')
-        this.logger.log(`Restored room ${roomId} on demand (restore pending)`);
-    }
-    return 'ok';
+  ensureRestored(roomId: Id): Promise<'ok' | 'unavailable'> {
+    return this.restorer.ensureRestored(roomId);
   }
 
   /**
    * 나가기 알림. 복원 불확실 중 키를 읽지 못하면 미뤄 두고 'deferred'(FU-6).
    * 해산이면 키 삭제와 함께 복원이 되살리지 않게 표시한다.
    */
-  async leaveRoomRestoring(
+  leaveRoomRestoring(
     roomId: Id,
     userId: string,
     dissolve: boolean,
     reason: DissolveReason = 'participant-left',
   ): Promise<'left' | 'dissolved' | 'noop' | 'deferred'> {
-    if ((await this.ensureRestored(roomId)) === 'unavailable') {
-      if (dissolve) {
-        this.deletedDuringRestore.add(roomId);
-        void this.snapshotWriter.remove(roomId);
-        return 'dissolved';
-      }
-      const list = this.pendingLeaves.get(roomId) ?? [];
-      list.push({ userId, dissolve, reason });
-      this.pendingLeaves.set(roomId, list);
-      return 'deferred';
-    }
-    return this.leaveRoom(roomId, userId, dissolve, reason);
+    return this.restorer.leave(roomId, userId, dissolve, reason);
   }
 
   /** 시험·점검용 */
   isRestoreUncertain(): boolean {
-    return this.restoreUncertain;
+    return this.restorer.isUncertain();
   }
 
   // ===== 끝난 방 =====
@@ -395,8 +282,7 @@ export class RoomStoreService
       if (room.timeout) clearTimeout(room.timeout);
     this.clock.clearAll();
     this.snapshotWriter.stopRetry();
-    if (this.restoreTimer) clearTimeout(this.restoreTimer);
-    this.restoreTimer = undefined;
+    this.restorer.stop();
     await this.snapshotWriter.flush();
     await this.snapshotWriter.removePending();
   }
@@ -501,7 +387,7 @@ export class RoomStoreService
     this.clock.clear(roomId);
     const deleted = this.rooms.delete(roomId);
     this.lastSeen.delete(roomId);
-    if (this.restoreUncertain) this.deletedDuringRestore.add(roomId);
+    this.restorer.noteDeleted(roomId);
     this.snapshotWriter.forget(roomId);
     this.transitioning.delete(roomId);
     void this.snapshotWriter.remove(roomId);
@@ -919,7 +805,7 @@ export class RoomStoreService
    * 복원 중에는 지우지 않는다.
    */
   cleanupInactiveRooms(now = Date.now()): number {
-    if (this.restoreUncertain || this.destroying) return 0;
+    if (this.restorer.isUncertain() || this.destroying) return 0;
     let cleaned = 0;
     for (const [roomId, room] of Array.from(this.rooms.entries())) {
       if (this.getConnectionCount(roomId) > 0) continue;
@@ -969,7 +855,7 @@ export class RoomStoreService
     if (!room) {
       // 메모리에 없어도(복원 실패 등) 스냅샷이 남아 있을 수 있다. 다음 재시작에 되살아나지 않게 지운다(리뷰 S3)
       if (dissolve) {
-        if (this.restoreUncertain) this.deletedDuringRestore.add(roomId);
+        this.restorer.noteDeleted(roomId);
         void this.snapshotWriter.remove(roomId);
       }
       return 'noop';
