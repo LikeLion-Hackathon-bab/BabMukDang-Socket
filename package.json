@@ -84,7 +84,9 @@
       "^.+\\.(t|j)s$": "ts-jest"
     },
     "collectCoverageFrom": [
-      "**/*.(t|j)s"
+      "**/*.(t|j)s",
+      "!**/integration/harness.ts",
+      "!**/integration/*.fixture.ts"
     ],
     "coverageDirectory": "../coverage",
     "setupFiles": [
