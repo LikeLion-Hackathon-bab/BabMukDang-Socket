@@ -74,7 +74,7 @@ export abstract class RoomNamespaceGateway
   protected abstract readonly echoJoinToSelf: boolean;
 
   @WebSocketServer()
-  server: Server;
+  server!: Server;
 
   constructor(
     protected readonly roomService: RoomStoreService,

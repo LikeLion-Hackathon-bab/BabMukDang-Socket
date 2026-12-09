@@ -11,7 +11,7 @@ export class DateHandlers {
     private readonly logger: WsLogger,
     private readonly dateService: DateService,
   ) {}
-  server: Server;
+  server!: Server;
 
   handlePickDates(
     client: Socket,

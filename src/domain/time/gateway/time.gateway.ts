@@ -16,7 +16,7 @@ export class TimeHandlers {
     private readonly logger: WsLogger,
     private readonly timeService: TimeService,
   ) {}
-  server: Server;
+  server!: Server;
 
   handlePickTimes(
     client: Socket,

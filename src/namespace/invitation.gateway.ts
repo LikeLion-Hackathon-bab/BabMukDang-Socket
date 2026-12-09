@@ -39,8 +39,8 @@ export class InvitationGateway extends RoomNamespaceGateway {
   protected readonly echoJoinToSelf = true;
 
   // 공통 생성자를 그대로 쓰려고 초대방에만 있는 핸들러는 속성으로 받는다
-  @Inject(DateHandlers) private readonly date: DateHandlers;
-  @Inject(TimeHandlers) private readonly time: TimeHandlers;
+  @Inject(DateHandlers) private readonly date!: DateHandlers;
+  @Inject(TimeHandlers) private readonly time!: TimeHandlers;
 
   protected startAutoProgress(server: Server): void {
     this.room.handleAutoProgressInvitation(server);

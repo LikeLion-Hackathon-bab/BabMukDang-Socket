@@ -15,7 +15,7 @@ export class RestaurantHandlers {
     private readonly restaurantService: RestaurantService,
   ) {}
   // ===== 식당 선택 관련 핸들러 =====
-  server: Server;
+  server!: Server;
 
   handlePickRestaurant(
     client: Socket,
