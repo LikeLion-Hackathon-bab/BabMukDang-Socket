@@ -62,8 +62,11 @@ const redisUrl = process.env.REDIS_TEST_URL;
   });
   afterAll(() => c.onModuleDestroy());
 
-  // 정시 직후로 고정해 창이 시험 중에 바뀌지 않게 한다
-  const base = Math.floor(Date.now() / 3_600_000) * 3_600_000 + 1000;
+  // 한국 시간 오늘 자정 직후로 고정한다. 정시 기준이면 시간 창이 시험 중에 바뀌지 않고,
+  // 하루 시험이 5시간을 쓰는 동안 한국 시간 자정을 넘지 않는다(넘으면 하루 수가 0부터 다시 셈).
+  const KST = 9 * 3_600_000;
+  const base =
+    Math.floor((Date.now() + KST) / 86_400_000) * 86_400_000 - KST + 1000;
 
   it('1시간에 30번까지 받고 31번째는 정시까지 남은 초를 준다. 다른 사용자는 따로 센다', async () => {
     for (let i = 0; i < 30; i++) expect(await c.hit('a', base)).toBe(0);
