@@ -46,7 +46,7 @@ export class RestaurantHandlers {
       restaurantId,
     );
 
-    this.logger.log(
+    this.logger.debug(
       `User ${userInfo.userId} picked restaurant ${restaurantId} in room ${roomId}`,
     );
 
@@ -76,7 +76,7 @@ export class RestaurantHandlers {
       });
       return;
     }
-    this.logger.log(
+    this.logger.debug(
       `User ${userInfo.userId} named restaurant ${payload.restaurantId} in room ${roomId}`,
     );
     this.server.to(roomId).emit('restaurant-names-updated', {

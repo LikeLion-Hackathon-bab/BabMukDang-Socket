@@ -41,7 +41,12 @@ function setup(over: Record<string, unknown> = {}) {
     ...over,
   };
   const handlers = new RoomHandlers(
-    { log: jest.fn(), warn: jest.fn(), error: jest.fn() } as never,
+    {
+      log: jest.fn(),
+      debug: jest.fn(),
+      warn: jest.fn(),
+      error: jest.fn(),
+    } as never,
     store as never,
     {} as never,
   );

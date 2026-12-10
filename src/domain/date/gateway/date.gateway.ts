@@ -21,7 +21,7 @@ export class DateHandlers {
   ) {
     const { dates } = payload;
     this.dateService.pickMany(roomId, userInfo.userId, dates);
-    this.logger.log(
+    this.logger.debug(
       `User ${userInfo.userId} picked dates [${dates.join(', ')}] in room ${roomId}`,
     );
     const responseDto = this.dateService.getSerialized(roomId);

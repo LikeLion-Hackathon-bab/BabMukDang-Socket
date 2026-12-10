@@ -65,7 +65,7 @@ export class LocationHandlers {
       return;
     }
 
-    this.logger.log(`Location candidate added in room ${roomId}`);
+    this.logger.debug(`Location candidate added in room ${roomId}`);
 
     const responseDto: LocationCandidate[] =
       this.locationService.getCandidates(roomId);
@@ -89,7 +89,7 @@ export class LocationHandlers {
     const { candidateId } = payload;
 
     // TODO: Implement removeLocationCandidate method in RoomStoreService
-    this.logger.log(
+    this.logger.debug(
       `Location candidate ${candidateId} removed by user ${userInfo.userId} in room ${roomId}`,
     );
     const responseDto: LocationCandidate[] =

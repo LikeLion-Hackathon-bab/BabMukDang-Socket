@@ -43,7 +43,7 @@ export class TimeHandlers {
       return;
     }
     this.timeService.pickMany(roomId, userInfo.userId, times);
-    this.logger.log(
+    this.logger.debug(
       `User ${userInfo.userId} picked times [${times.join(', ')}] in room ${roomId}`,
     );
     const responseDto = this.timeService.getSerialized(roomId);

@@ -9,7 +9,7 @@ describe('exclude-menu', () => {
       ['2', [{ code: '02011027', label: '자장면' }]],
     ]);
     const handlers = new ExcludeMenuHandlers(
-      { log: jest.fn() } as never,
+      { log: jest.fn(), debug: jest.fn() } as never,
       {
         roomStore: { getRoom: () => ({ recentMenu }) },
         addUserExclusions,

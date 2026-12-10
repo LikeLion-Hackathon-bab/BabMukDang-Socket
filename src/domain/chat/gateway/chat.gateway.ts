@@ -30,7 +30,7 @@ export class ChatHandlers {
         clientMessageId,
       );
       if (sent) {
-        this.logger.log(
+        this.logger.debug(
           `Duplicate chat message from ${userInfo.userId} ignored (same clientMessageId)`,
         );
         return ackOf(sent);
@@ -56,8 +56,9 @@ export class ChatHandlers {
     this.roomService.addChatMessage(roomId, chatMessage);
     client.to(roomId).emit('chat-message', chatMessage);
 
-    // 채팅 내용은 로그에 남기지 않는다(개인정보). 길이만 남긴다
-    this.logger.log(
+    // 채팅 내용은 로그에 남기지 않는다(개인정보). 길이만 남긴다.
+    // 사용자 동작마다 남는 줄은 debug 다(운영 기본 LOG_LEVEL=log 에서는 찍지 않는다). 거절·단계 전환은 log 로 둔다
+    this.logger.debug(
       `Chat message from ${userInfo.userId} (${text?.length ?? 0} chars)`,
     );
     return ackOf(chatMessage);

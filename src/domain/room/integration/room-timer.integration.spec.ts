@@ -22,6 +22,7 @@ jest.setTimeout(20000);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const quiet = {
   log: () => {},
+  debug: () => {},
   error: () => {},
   warn: () => {},
   bind: () => ({ log: () => {} }),

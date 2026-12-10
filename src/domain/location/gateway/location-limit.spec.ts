@@ -4,7 +4,12 @@ import { LocationService } from '../services/location.service';
 import { LocationHandlers } from './location.gateway';
 
 /** F48: 장소 후보 1인 2개 한도를 넘으면 넣은 사람에게만 알린다 (#54) */
-const quiet = { log: () => {}, error: () => {}, warn: () => {} };
+const quiet = {
+  log: () => {},
+  debug: () => {},
+  error: () => {},
+  warn: () => {},
+};
 
 function setup() {
   const store = new RoomStoreService(quiet as never);

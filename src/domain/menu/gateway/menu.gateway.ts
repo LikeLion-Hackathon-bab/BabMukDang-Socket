@@ -54,7 +54,7 @@ export class MenuHandlers {
 
     this.menuService.selectMenu(roomId, userInfo.userId, menuId);
 
-    this.logger.log(
+    this.logger.debug(
       `User ${userInfo.userId} picked menu ${menuId} in room ${roomId}`,
     );
 

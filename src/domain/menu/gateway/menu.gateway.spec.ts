@@ -7,7 +7,7 @@ describe('pick-menu', () => {
     const selectMenu = jest.fn();
     const roomEmit = jest.fn();
     const handlers = new MenuHandlers(
-      { log: jest.fn() } as never,
+      { log: jest.fn(), debug: jest.fn() } as never,
       {
         getMenus: () => [{ code: '01015003', label: '소고기국밥' }],
         selectMenu,
@@ -78,7 +78,10 @@ describe('pick-menu 한 사람 3개 상한', () => {
     jest
       .spyOn(service as unknown as { bumpVersion: () => void }, 'bumpVersion')
       .mockImplementation(() => {});
-    const handlers = new MenuHandlers({ log: jest.fn() } as never, service);
+    const handlers = new MenuHandlers(
+      { log: jest.fn(), debug: jest.fn() } as never,
+      service,
+    );
     const roomEmit = jest.fn();
     handlers.server = { to: () => ({ emit: roomEmit }) } as never;
     const emit = jest.fn();

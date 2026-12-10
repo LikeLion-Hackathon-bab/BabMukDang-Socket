@@ -3,7 +3,12 @@ import { RoomStoreService } from 'src/domain/room/services/room.service';
 import { ChatHandlers } from './chat.gateway';
 
 /** #154: 채팅 이름은 방 명단의 닉네임. 토큰 이름은 바꾸기 전 이름일 수 있다 */
-const quiet = { log: () => {}, error: () => {}, warn: () => {} };
+const quiet = {
+  log: () => {},
+  debug: () => {},
+  error: () => {},
+  warn: () => {},
+};
 
 function setup() {
   const store = new RoomStoreService(quiet as never);
