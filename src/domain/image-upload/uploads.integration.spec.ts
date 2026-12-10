@@ -3,12 +3,14 @@ import type { INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { bootApp, QA_ENV, token } from 'src/domain/room/integration/harness';
 import { MAX_UPLOAD_BYTES } from './dto/presign.dto';
+import { UPLOAD_RATE_COUNTER, UPLOAD_RATE_MESSAGE } from './upload-rate.guard';
 
 jest.setTimeout(30_000);
 
 describe('업로드 서명 발급', () => {
   let app: INestApplication;
   let port: number;
+  const counts = new Map<string, number>();
   beforeAll(async () => {
     Object.assign(process.env, {
       AWS_REGION: 'ap-northeast-2',
@@ -17,7 +19,15 @@ describe('업로드 서명 발급', () => {
       S3_ARTICLE_BUCKET: 'qa-article',
       S3_PROFILE_BUCKET: 'qa-profile',
     });
-    ({ app, port } = await bootApp(0));
+    ({ app, port } = await bootApp(0, (b) =>
+      // Redis 대신 메모리로 센다. 사용자마다 5번까지
+      b.overrideProvider(UPLOAD_RATE_COUNTER).useValue({
+        hit: (id: string) => {
+          counts.set(id, (counts.get(id) ?? 0) + 1);
+          return Promise.resolve(counts.get(id)! > 5 ? 60 : 0);
+        },
+      }),
+    ));
   });
   afterAll(async () => {
     await app.close();
@@ -101,5 +111,24 @@ describe('업로드 서명 발급', () => {
         )
       ).status,
     ).toBe(400);
+  });
+  it('사용자마다 횟수를 넘으면 429 와 안내 문장, 다른 사용자는 그대로 받는다', async () => {
+    const body = { contentType: 'image/png', size: 100 };
+    const statuses: number[] = [];
+    for (let i = 0; i < 6; i++)
+      statuses.push(
+        (await presign('presign-profile', body, `Bearer ${token('77')}`))
+          .status,
+      );
+    expect(statuses).toEqual([201, 201, 201, 201, 201, 429]);
+    const res = await presign('presign-article', body, `Bearer ${token('77')}`);
+    expect(res.status).toBe(429);
+    expect(res.headers.get('retry-after')).toBe('60');
+    expect(((await res.json()) as { message: string }).message).toBe(
+      UPLOAD_RATE_MESSAGE,
+    );
+    expect(
+      (await presign('presign-article', body, `Bearer ${token('78')}`)).status,
+    ).toBe(201);
   });
 });

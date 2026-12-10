@@ -3,9 +3,11 @@ import { Body, Controller, Post, Req, UseGuards } from '@nestjs/common';
 import { UploadsService } from '../service/uploads.service';
 import { PresignArticleDto, PresignProfileDto } from '../dto/presign.dto';
 import { HttpJwtGuard, type AuthedRequest } from '../http-jwt.guard';
+import { UploadRateGuard } from '../upload-rate.guard';
 
 @Controller('uploads')
-@UseGuards(HttpJwtGuard)
+// 로그인 확인 뒤 사용자별 횟수를 센다. 이 컨트롤러에 새 서명 경로가 생겨도 같이 걸린다
+@UseGuards(HttpJwtGuard, UploadRateGuard)
 export class UploadsController {
   constructor(private uploads: UploadsService) {}
 
