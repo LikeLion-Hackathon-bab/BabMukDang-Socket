@@ -7,7 +7,7 @@ import {
   SubscribeMessage,
   WebSocketServer,
 } from '@nestjs/websockets';
-import { UseInterceptors } from '@nestjs/common';
+import { UnauthorizedException, UseInterceptors } from '@nestjs/common';
 import { Socket, Server } from 'socket.io';
 import { JwtService } from '@nestjs/jwt';
 import {
@@ -19,6 +19,7 @@ import {
 } from './utils';
 import { MemberStatusChecker } from 'src/domain/common/member-status';
 import { WsLogger } from 'src/domain/common/logger/ws-logger.service';
+import { SampledWarn } from 'src/domain/common/logger/sampled-warn';
 import { WsErrorInterceptor } from 'src/domain/common/ws-error.interceptor';
 import { RoomStoreService } from 'src/domain/room';
 import { ChatHandlers } from 'src/domain/chat';
@@ -76,6 +77,11 @@ export abstract class RoomNamespaceGateway
 
   @WebSocketServer()
   server!: Server;
+
+  /** 토큰이 틀린 연결은 10초에 한 줄만 WARN 으로 남긴다 */
+  private readonly authFailLog = new SampledWarn(
+    (n) => `Rejected ${n} connection(s): invalid token`,
+  );
 
   constructor(
     protected readonly roomService: RoomStoreService,
@@ -166,9 +172,14 @@ export abstract class RoomNamespaceGateway
           next,
         );
       } catch (error) {
-        const errorMessage =
-          error instanceof Error ? error.message : 'Unknown error';
-        this.logger.error(`Token verification failed: ${errorMessage}`);
+        if (error instanceof UnauthorizedException) {
+          // 틀린 토큰은 인증 없이도 마음대로 보낼 수 있다. ERROR 를 한 줄씩 남기면 진짜 오류가 묻힌다
+          this.authFailLog.hit(this.logger);
+        } else {
+          const errorMessage =
+            error instanceof Error ? error.message : 'Unknown error';
+          this.logger.error(`Connection middleware failed: ${errorMessage}`);
+        }
         next(new Error('Unauthorized: invalid token'));
       }
     });
@@ -254,9 +265,7 @@ export abstract class RoomNamespaceGateway
             gateway: this.constructor.name,
             handler: 'handleConnection',
           })
-          .log(
-            `User ${userInfo.username} (${userInfo.userId}) joined room ${roomId}`,
-          );
+          .log(`User ${userInfo.userId} joined room ${roomId}`);
       }
     } catch (error) {
       const errorMessage =

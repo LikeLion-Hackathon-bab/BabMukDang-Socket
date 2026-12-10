@@ -6,6 +6,7 @@
  *  (c3) 다른 사람이 들어오고 나갈 때 보내는 이벤트(join-room 은 남은 사람에게만. 들어온 사람은 initial-state-response 로 받는다)
  *  (c4) 잘못된 입력은 처리하지 않고 action-rejected(invalid), 채팅 ack 는 {ok:false}
  *  (c5) 연결 거절 문구(토큰 없음, 들어갈 방 없음)와 roomId 없이 붙으면 내 방을 찾아 줌
+ *  (c6) 틀린 토큰 연결은 WARN 을 간격마다 한 줄만 남김
  */
 import type { INestApplication } from '@nestjs/common';
 import { MetadataScanner } from '@nestjs/core';
@@ -22,6 +23,7 @@ import {
 } from 'src/domain/room/integration/harness';
 import { AnnouncementGateway } from './announcement.gateway';
 import { InvitationGateway } from './invitation.gateway';
+import { WsLogger } from 'src/domain/common/logger/ws-logger.service';
 
 jest.setTimeout(60_000);
 
@@ -244,6 +246,36 @@ describe('namespace gateway socket contract', () => {
       expect(await spec.seed(port, roomId, ['8801'])).toBe(201);
       const me = await join(spec.ns, '8801', '');
       expect(await me.waitFor('room-assigned')).toEqual({ roomId });
+    });
+
+    it('(c6) 틀린 토큰 연결 20번은 ERROR 없이 WARN 한 줄만 남긴다', async () => {
+      const logger = app.get(WsLogger);
+      const warn = jest.spyOn(logger, 'warn');
+      const error = jest.spyOn(logger, 'error');
+      try {
+        for (let i = 0; i < 20; i++) {
+          const bad = io(`http://127.0.0.1:${port}/${spec.ns}`, {
+            query: { roomId: '1' },
+            auth: { token: 'not-a-jwt' },
+            transports: ['websocket'],
+            reconnection: false,
+            forceNew: true,
+          });
+          const err = await new Promise<string>((r) =>
+            bad.once('connect_error', (e: Error) => r(e.message)),
+          );
+          bad.close();
+          expect(err).toBe('Unauthorized: invalid token');
+        }
+        const lines = warn.mock.calls
+          .map((c) => String(c[0]))
+          .filter((m) => m.includes('invalid token'));
+        expect(lines).toEqual(['Rejected 1 connection(s): invalid token']);
+        expect(error).not.toHaveBeenCalled();
+      } finally {
+        warn.mockRestore();
+        error.mockRestore();
+      }
     });
   });
 });
