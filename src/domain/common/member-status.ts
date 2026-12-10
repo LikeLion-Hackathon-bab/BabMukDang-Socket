@@ -9,7 +9,8 @@ import { createHash } from 'node:crypto';
  * - Spring 이 회원 상태 때문에 거절하면(아래 코드) revoked.
  * - 그 밖의 답(성공, 404, 5xx, 시간 초과, 설정 없음)은 unknown 으로 보고 막지 않는다.
  *   Spring 이 잠깐 죽었다고 모든 조율방이 끊기면 안 된다.
- * - 같은 토큰의 결과는 짧게 기억한다.
+ * - 같은 토큰의 결과는 짧게 기억한다. unknown 도 몇 초는 기억해 힘든 Spring 에 연결마다 다시 묻지 않는다.
+ * - 같은 토큰을 동시에 물으면(탭 여러 개, 배포 뒤 다시 붙기) 요청 하나를 같이 기다린다.
  */
 export type MemberCheck = 'active' | 'revoked' | 'unknown';
 
@@ -25,6 +26,8 @@ export const REVOKED_CODES: readonly string[] = [
 export const MEMBER_RECHECK_MS = 60_000;
 
 const MAX_ENTRIES = 10_000;
+/** Spring 이 답하지 않거나 5xx 일 때 같은 토큰을 다시 묻기까지 기다리는 시간 */
+export const UNKNOWN_TTL_MS = 5_000;
 
 type FetchFn = (
   url: string,
@@ -34,8 +37,10 @@ type FetchFn = (
 export class MemberStatusChecker {
   private readonly cache = new Map<
     string,
-    { result: 'active' | 'revoked'; at: number }
+    { result: MemberCheck; at: number }
   >();
+  /** 지금 Spring 에 묻고 있는 토큰. 같은 토큰은 이 답을 같이 기다린다 */
+  private readonly inflight = new Map<string, Promise<MemberCheck>>();
 
   constructor(
     private readonly ttlMs = 30_000,
@@ -57,29 +62,56 @@ export class MemberStatusChecker {
     const url = this.url();
     if (!url) return 'unknown';
     const key = createHash('sha256').update(token).digest('hex');
-    const now = this.now();
     const hit = this.cache.get(key);
-    if (hit && now - hit.at < this.ttlMs) return hit.result;
+    if (hit) {
+      const ttl = hit.result === 'unknown' ? UNKNOWN_TTL_MS : this.ttlMs;
+      if (this.now() - hit.at < ttl) return hit.result;
+    }
+    const running = this.inflight.get(key);
+    if (running) return running;
+    // 묻기 시작한 때로 기억한다. 끝난 때로 하면 정지·로그아웃 반영이 시간 제한만큼 더 늦는다
+    const startedAt = this.now();
+    const p = this.ask(url, token)
+      .then((result) => {
+        this.remember(key, result, startedAt);
+        return result;
+      })
+      .finally(() => this.inflight.delete(key));
+    this.inflight.set(key, p);
+    return p;
+  }
 
-    let result: 'active' | 'revoked';
+  private async ask(url: string, token: string): Promise<MemberCheck> {
     try {
       const res = await this.fetchFn(url, {
         headers: { Authorization: `Bearer ${token}` },
         signal: AbortSignal.timeout(this.timeoutMs),
       });
       const body = await res.text().catch(() => '');
-      if (res.status >= 200 && res.status < 300) result = 'active';
-      else if (res.status === 401 || res.status === 403) {
+      if (res.status >= 200 && res.status < 300) return 'active';
+      if (res.status === 401 || res.status === 403) {
         const code = codeOf(body);
-        if (!code || !REVOKED_CODES.includes(code)) return 'unknown';
-        result = 'revoked';
-      } else return 'unknown';
+        return code && REVOKED_CODES.includes(code) ? 'revoked' : 'unknown';
+      }
+      return 'unknown';
     } catch {
       return 'unknown';
     }
-    if (this.cache.size >= MAX_ENTRIES) this.cache.clear();
-    this.cache.set(key, { result, at: now });
-    return result;
+  }
+
+  private remember(key: string, result: MemberCheck, at: number): void {
+    // 다시 넣으면 순서가 맨 뒤로 간다. 가득 차면 가장 오래된 것 하나만 지운다(전체를 비우면 모두가 다시 묻는다)
+    this.cache.delete(key);
+    if (this.cache.size >= MAX_ENTRIES) {
+      const oldest = this.cache.keys().next().value;
+      if (oldest !== undefined) this.cache.delete(oldest);
+    }
+    this.cache.set(key, { result, at });
+  }
+
+  /** 기억하는 토큰 수(시험용) */
+  get size(): number {
+    return this.cache.size;
   }
 }
 
