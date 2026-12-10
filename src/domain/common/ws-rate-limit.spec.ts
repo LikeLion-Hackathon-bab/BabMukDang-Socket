@@ -1,5 +1,6 @@
 import type { Socket } from 'socket.io';
 import {
+  CONNECTION_REPLACED_EVENT,
   RATE_LIMITED_MESSAGE,
   TokenBucket,
   WS_RATE_LIMIT,
@@ -292,6 +293,15 @@ describe('WsRateLimiter', () => {
       const ss = Array.from({ length: 6 }, (_, i) => fakeSocket(`s${i}`));
       ss.forEach((s) => limiter.trackConnection(s.socket, 'u1', logger));
       expect(ss[0].disconnect).toHaveBeenCalledWith(true);
+      // 끊기 전에 까닭을 보낸다. 화면은 이걸 받으면 다시 붙지 않는다
+      expect(ss[0].emit).toHaveBeenCalledWith(
+        CONNECTION_REPLACED_EVENT,
+        expect.objectContaining({ reason: 'too-many-sockets' }),
+      );
+      expect(ss[0].emit.mock.invocationCallOrder[0]).toBeLessThan(
+        ss[0].disconnect.mock.invocationCallOrder[0],
+      );
+      expect(ss.slice(1).some((s) => s.emit.mock.calls.length)).toBe(false);
       expect(ss.slice(1).some((s) => s.disconnect.mock.calls.length)).toBe(
         false,
       );
