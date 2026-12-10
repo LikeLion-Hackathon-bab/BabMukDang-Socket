@@ -121,6 +121,19 @@ describe('MemberStatusChecker', () => {
     expect(boom).toHaveBeenCalledTimes(1);
   });
 
+  it('기억 시간은 묻기 시작한 때부터 센다(느린 답이 기억을 늘리지 않는다)', async () => {
+    let now = 0;
+    const f = jest.fn(() => {
+      now += 1_900;
+      return Promise.resolve({ status: 200, text: () => Promise.resolve('') });
+    });
+    const c = new MemberStatusChecker(30_000, 2000, f, () => now);
+    expect(await c.check('t')).toBe('active');
+    now = 30_000;
+    await c.check('t');
+    expect(f).toHaveBeenCalledTimes(2);
+  });
+
   it('가득 차면 가장 오래된 토큰 하나만 지운다', async () => {
     const f = reply(200);
     const c = new MemberStatusChecker(30_000, 1000, f);

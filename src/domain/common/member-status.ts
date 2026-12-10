@@ -69,9 +69,11 @@ export class MemberStatusChecker {
     }
     const running = this.inflight.get(key);
     if (running) return running;
+    // 묻기 시작한 때로 기억한다. 끝난 때로 하면 정지·로그아웃 반영이 시간 제한만큼 더 늦는다
+    const startedAt = this.now();
     const p = this.ask(url, token)
       .then((result) => {
-        this.remember(key, result);
+        this.remember(key, result, startedAt);
         return result;
       })
       .finally(() => this.inflight.delete(key));
@@ -97,14 +99,14 @@ export class MemberStatusChecker {
     }
   }
 
-  private remember(key: string, result: MemberCheck): void {
+  private remember(key: string, result: MemberCheck, at: number): void {
     // 다시 넣으면 순서가 맨 뒤로 간다. 가득 차면 가장 오래된 것 하나만 지운다(전체를 비우면 모두가 다시 묻는다)
     this.cache.delete(key);
     if (this.cache.size >= MAX_ENTRIES) {
       const oldest = this.cache.keys().next().value;
       if (oldest !== undefined) this.cache.delete(oldest);
     }
-    this.cache.set(key, { result, at: this.now() });
+    this.cache.set(key, { result, at });
   }
 
   /** 기억하는 토큰 수(시험용) */
