@@ -24,6 +24,7 @@ jest.setTimeout(30_000);
 
 const quiet = {
   log: () => {},
+  debug: () => {},
   error: () => {},
   warn: () => {},
   bind: () => ({ log: () => {} }),

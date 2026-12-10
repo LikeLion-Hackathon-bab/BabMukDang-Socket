@@ -158,7 +158,7 @@ export class RoomHandlers {
       client.emit('ready-state-changed', this.readyState(roomId));
       return;
     }
-    this.logger.log(
+    this.logger.debug(
       `User ${userInfo.userId} ready state changed to ${isReady} in room ${roomId}`,
     );
 

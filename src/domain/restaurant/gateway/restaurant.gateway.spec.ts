@@ -5,7 +5,7 @@ describe('pick-restaurant', () => {
     const pickRestaurant = jest.fn();
     const roomEmit = jest.fn();
     const handlers = new RestaurantHandlers(
-      { log: jest.fn() } as never,
+      { log: jest.fn(), debug: jest.fn() } as never,
       {
         getCandidateIds: () => ['kakao-1'],
         pickRestaurant,

@@ -41,7 +41,7 @@ export class ExcludeMenuHandlers {
     // 화면이 보낸 객체를 그대로 저장하지 않는다. 서버가 가진 code·label 만 남긴다(보안 검토 소켓 입력 검사)
     const menu = { code: known.code, label: known.label };
     this.excludeMenuService.addUserExclusions(roomId, userInfo.userId, menu);
-    this.logger.log(
+    this.logger.debug(
       `User ${userInfo.userId} excluded menu ${menu.label} in room ${roomId}`,
     );
     const responseDto =
