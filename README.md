@@ -96,4 +96,4 @@ Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
 
 ### Spring 밥약 저장
 
-`SPRING_API_SERVER`와 `ROOM_RESULT_KEY`를 Spring 환경에 맞춘다. 공고 방의 식당 투표가 끝나면 Spring이 저장을 확인한 뒤 완료 화면으로 전환한다. 저장이 실패하면 방을 유지해 다시 준비할 수 있다. `CLIENT_ORIGIN`은 브라우저가 업로드 요청을 보내는 프론트 주소다. Spring에서 이 서버의 방 초기화 API를 부를 때는 같은 키를 `X-Room-Key` 헤더에 보낸다.
+`SPRING_API_SERVER`와 서버 간 키를 Spring 환경에 맞춘다. 키는 방향별로 `SOCKET_TO_SPRING_KEY`(이 서버가 결과 저장 때 보냄)와 `SPRING_TO_SOCKET_KEY`(Spring이 방 초기화·나가기·사진 삭제 때 보냄)를 두 서버에 같은 값으로 넣는다. 새 값이 없으면 예전 `ROOM_RESULT_KEY` 하나를 대신 쓰고, 받는 쪽은 `ROOM_RESULT_KEY`가 남아 있는 동안 그것도 받는다. 공고 방의 식당 투표가 끝나면 Spring이 저장을 확인한 뒤 완료 화면으로 전환한다. 저장이 실패하면 방을 유지해 다시 준비할 수 있다. `CLIENT_ORIGIN`은 브라우저가 업로드 요청을 보내는 프론트 주소다. Spring에서 이 서버의 방 초기화 API를 부를 때는 `SPRING_TO_SOCKET_KEY`를 `X-Room-Key` 헤더에 보낸다.

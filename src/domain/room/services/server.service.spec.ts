@@ -46,6 +46,20 @@ describe('ServerService.saveInvitationResult (TimeToEat#399 그룹 초대)', () 
     );
   });
 
+  it('SOCKET_TO_SPRING_KEY 가 있으면 그 키를 보낸다(RX-6)', async () => {
+    process.env.SOCKET_TO_SPRING_KEY = 's2s';
+    try {
+      await service.saveInvitationResult('12', result);
+      expect(post).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.anything(),
+        expect.objectContaining({ headers: { 'X-Room-Key': 's2s' } }),
+      );
+    } finally {
+      delete process.env.SOCKET_TO_SPRING_KEY;
+    }
+  });
+
   it('초대 방 id 는 숫자 또는 g+숫자만', () => {
     expect(INVITATION_ROOM_ID.test('12')).toBe(true);
     expect(INVITATION_ROOM_ID.test('g3')).toBe(true);
