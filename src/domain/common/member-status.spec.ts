@@ -1,4 +1,4 @@
-import { MemberStatusChecker } from './member-status';
+import { MemberStatusChecker, UNKNOWN_TTL_MS } from './member-status';
 import { watchMemberStatus } from 'src/namespace/utils';
 import { EventEmitter } from 'events';
 
@@ -75,6 +75,65 @@ describe('MemberStatusChecker', () => {
     now = 30_000;
     await c.check('t');
     expect(f).toHaveBeenCalledTimes(2);
+  });
+  it('같은 토큰을 동시에 물으면 Spring 에는 한 번만 묻는다', async () => {
+    const pending: Array<() => void> = [];
+    const f = jest.fn(
+      () =>
+        new Promise<{ status: number; text(): Promise<string> }>((r) =>
+          pending.push(() =>
+            r({ status: 200, text: () => Promise.resolve('') }),
+          ),
+        ),
+    );
+    const c = new MemberStatusChecker(30_000, 1000, f);
+    const all = Promise.all(Array.from({ length: 10 }, () => c.check('t')));
+    pending.splice(0).forEach((go) => go());
+    expect(await all).toEqual(Array(10).fill('active'));
+    expect(f).toHaveBeenCalledTimes(1);
+    // 다른 토큰은 따로 묻는다
+    const other = c.check('t2');
+    expect(f).toHaveBeenCalledTimes(2);
+    pending.splice(0).forEach((go) => go());
+    await other;
+  });
+
+  it('unknown 은 5초 동안 기억한다(막지 않는 것은 그대로)', async () => {
+    let now = 0;
+    const f = reply(503);
+    const c = new MemberStatusChecker(30_000, 1000, f, () => now);
+    expect(await c.check('t')).toBe('unknown');
+    now = UNKNOWN_TTL_MS - 1;
+    expect(await c.check('t')).toBe('unknown');
+    expect(f).toHaveBeenCalledTimes(1);
+    now = UNKNOWN_TTL_MS;
+    await c.check('t');
+    expect(f).toHaveBeenCalledTimes(2);
+  });
+
+  it('시간 초과도 unknown 으로 기억한다', async () => {
+    let now = 0;
+    const boom = jest.fn(() => Promise.reject(new Error('timeout')));
+    const c = new MemberStatusChecker(30_000, 1000, boom, () => now);
+    await c.check('t');
+    now = 1000;
+    await c.check('t');
+    expect(boom).toHaveBeenCalledTimes(1);
+  });
+
+  it('가득 차면 가장 오래된 토큰 하나만 지운다', async () => {
+    const f = reply(200);
+    const c = new MemberStatusChecker(30_000, 1000, f);
+    for (let i = 0; i < 10_000; i++) await c.check(`t${i}`);
+    expect(c.size).toBe(10_000);
+    await c.check('new');
+    expect(c.size).toBe(10_000);
+    f.mockClear();
+    // 두 번째로 오래된 것은 남아 있고, 가장 오래된 것만 다시 묻는다
+    await c.check('t1');
+    expect(f).not.toHaveBeenCalled();
+    await c.check('t0');
+    expect(f).toHaveBeenCalledTimes(1);
   });
 });
 
