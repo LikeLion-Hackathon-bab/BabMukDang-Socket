@@ -263,4 +263,54 @@ describe('WsRateLimiter', () => {
     b.send('pick-menu');
     expect(limiter.trackedUsers).toBe(1);
   });
+  describe('연결 제한', () => {
+    it('새 연결은 10번까지 바로 받고, 그 뒤로는 2초에 1번 받는다', () => {
+      const limiter = make();
+      for (let i = 0; i < 10; i++)
+        expect(limiter.admitConnect('u1', logger)).toBe(0);
+      expect(limiter.admitConnect('u1', logger)).toBe(2000);
+      expect(limiter.admitConnect('u1', logger)).toBe(2000);
+      // 다른 사용자는 따로 센다
+      expect(limiter.admitConnect('u2', logger)).toBe(0);
+      tick(2000);
+      expect(limiter.admitConnect('u1', logger)).toBe(0);
+      expect(limiter.admitConnect('u1', logger)).toBeGreaterThan(0);
+      // 거절 로그는 10초에 한 번
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+    });
+
+    it('1초 넘게 기다렸다 다시 붙는 화면은 오래 반복해도 막지 않는다', () => {
+      const limiter = make();
+      for (let i = 0; i < 100; i++) {
+        expect(limiter.admitConnect('u1')).toBe(0);
+        tick(2000);
+      }
+    });
+
+    it('동시 연결이 5개를 넘으면 가장 오래된 소켓을 끊는다', () => {
+      const limiter = make();
+      const ss = Array.from({ length: 6 }, (_, i) => fakeSocket(`s${i}`));
+      ss.forEach((s) => limiter.trackConnection(s.socket, 'u1', logger));
+      expect(ss[0].disconnect).toHaveBeenCalledWith(true);
+      expect(ss.slice(1).some((s) => s.disconnect.mock.calls.length)).toBe(
+        false,
+      );
+      expect(limiter.openSockets('u1')).toBe(5);
+      // 하나가 끊기면 수가 줄고, 다음 연결은 아무도 끊지 않는다
+      ss[3].socket.disconnect(true);
+      expect(limiter.openSockets('u1')).toBe(4);
+      const next = fakeSocket('s6');
+      limiter.trackConnection(next.socket, 'u1', logger);
+      expect(limiter.openSockets('u1')).toBe(5);
+      expect(ss[1].disconnect).not.toHaveBeenCalled();
+    });
+
+    it('다 끊기면 사용자 항목을 지운다', () => {
+      const limiter = make();
+      const s = fakeSocket('s1');
+      limiter.trackConnection(s.socket, 'u1');
+      s.socket.disconnect(true);
+      expect(limiter.openSockets('u1')).toBe(0);
+    });
+  });
 });

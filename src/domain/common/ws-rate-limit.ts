@@ -36,6 +36,10 @@ export interface WsRateLimitConfig {
    * 사람이 키를 빠르게 눌러도 생긴다. 이 수를 넘을 만큼 보내면 그때 끊는다
    */
   abuseMaxSuperseded: number;
+  /** 사용자마다 새 연결(핸드셰이크)을 받는 속도. 붙었다 끊기를 반복하면 방 전체에 입장·퇴장 방송이 간다 */
+  connect: BucketRule;
+  /** 한 사용자가 동시에 붙어 있을 수 있는 소켓 수. 넘으면 가장 오래된 소켓을 끊는다 */
+  maxSocketsPerUser: number;
 }
 
 export const WS_RATE_LIMIT: WsRateLimitConfig = {
@@ -51,7 +55,13 @@ export const WS_RATE_LIMIT: WsRateLimitConfig = {
   abuseMaxDropped: 300,
   // 키를 초당 50번 10초 눌러도 500개다. 초당 300번 넘게 계속 보내야 넘는다
   abuseMaxSuperseded: 3_000,
+  // 처음 10번은 바로 받고 그 뒤로는 2초에 1번. 화면은 끊기면 1초 넘게 기다렸다 다시 붙는다
+  connect: { capacity: 10, perSecond: 0.5 },
+  // 탭 여러 개와, 망이 바뀌어 아직 정리되지 않은 옛 연결(ping 시간 초과 전)까지 넉넉히 둔다
+  maxSocketsPerUser: 5,
 };
+
+export const TOO_MANY_CONNECTIONS_MESSAGE = 'Too many connections';
 
 export const RATE_LIMITED_MESSAGE =
   '너무 빠르게 보내고 있어요. 잠시 후 다시 시도해 주세요.';
@@ -101,6 +111,14 @@ export class WsRateLimiter {
     { all: TokenBucket; chat: TokenBucket; seen: number }
   >();
   private lastSweep: number;
+  /** 사용자마다 새 연결 버킷 */
+  private readonly connects = new Map<
+    string,
+    { bucket: TokenBucket; seen: number; lastLog: number; unlogged: number }
+  >();
+  private lastConnectSweep: number;
+  /** 사용자마다 지금 붙어 있는 소켓(먼저 붙은 순서) */
+  private readonly open = new Map<string, Set<Socket>>();
 
   constructor(
     readonly config: WsRateLimitConfig = WS_RATE_LIMIT,
@@ -109,6 +127,83 @@ export class WsRateLimiter {
     private readonly now: () => number = () => performance.now(),
   ) {
     this.lastSweep = now();
+    this.lastConnectSweep = this.lastSweep;
+  }
+
+  /**
+   * 새 연결을 받아도 되는지 본다. 받으면 0, 너무 빠르면 다시 시도할 수 있을 때까지 남은 시간(ms).
+   * 소켓 미들웨어에서 토큰을 확인한 바로 뒤에 부른다.
+   */
+  admitConnect(userId: string, logger?: RateLimitLogger): number {
+    const now = this.now();
+    if (now - this.lastConnectSweep >= USER_IDLE_MS) {
+      this.lastConnectSweep = now;
+      for (const [key, c] of this.connects)
+        if (now - c.seen >= USER_IDLE_MS) this.connects.delete(key);
+    }
+    let c = this.connects.get(userId);
+    if (!c) {
+      c = {
+        bucket: new TokenBucket(this.config.connect, now),
+        seen: now,
+        lastLog: -Infinity,
+        unlogged: 0,
+      };
+      this.connects.set(userId, c);
+    }
+    c.seen = now;
+    const wait = c.bucket.waitMs(now);
+    if (wait === 0) {
+      c.bucket.take();
+      return 0;
+    }
+    c.unlogged += 1;
+    if (logger && now - c.lastLog >= this.config.logIntervalMs) {
+      c.lastLog = now;
+      logger.warn(
+        `Rejected ${c.unlogged} connection(s) from user ${userId}: too fast`,
+      );
+      c.unlogged = 0;
+    }
+    return wait;
+  }
+
+  /**
+   * 붙은 소켓을 사용자별로 센다. 상한을 넘으면 가장 오래된 소켓을 끊는다.
+   * 새 연결을 거절하지 않는 까닭: 망이 바뀌면 옛 연결은 ping 시간 초과(최대 약 45초)까지 남는다.
+   * 지금 쓰는 화면은 언제나 가장 새 연결이다.
+   */
+  trackConnection(
+    socket: Socket,
+    userId: string,
+    logger?: RateLimitLogger,
+  ): void {
+    let set = this.open.get(userId);
+    if (!set) {
+      set = new Set();
+      this.open.set(userId, set);
+    }
+    set.add(socket);
+    socket.on('disconnect', () => {
+      const s = this.open.get(userId);
+      if (!s) return;
+      s.delete(socket);
+      if (s.size === 0) this.open.delete(userId);
+    });
+    while (set.size > this.config.maxSocketsPerUser) {
+      const oldest = set.values().next().value as Socket;
+      // disconnect 리스너가 안 불리는 대역에서도 멈추도록 먼저 뺀다
+      set.delete(oldest);
+      logger?.warn(
+        `Disconnecting ${oldest.id} (user ${userId}): over ${this.config.maxSocketsPerUser} sockets`,
+      );
+      oldest.disconnect(true);
+    }
+  }
+
+  /** 지금 붙어 있는 이 사용자의 소켓 수(시험용) */
+  openSockets(userId: string): number {
+    return this.open.get(userId)?.size ?? 0;
   }
 
   /** 지금 기억하는 사용자 수(시험용) */

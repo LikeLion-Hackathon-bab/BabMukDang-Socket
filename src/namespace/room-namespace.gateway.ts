@@ -51,7 +51,10 @@ import {
   validClientMessageId,
   afterSeqOf,
 } from 'src/domain/common/ws-payload';
-import { WsRateLimiter } from 'src/domain/common/ws-rate-limit';
+import {
+  TOO_MANY_CONNECTIONS_MESSAGE,
+  WsRateLimiter,
+} from 'src/domain/common/ws-rate-limit';
 import type { RoomKind } from './room-namespace.providers';
 
 /**
@@ -123,6 +126,15 @@ export abstract class RoomNamespaceGateway
         if (!token) return next(new Error('Unauthorized: token missing'));
 
         const userInfo = verifyToken(token, this.jwtService);
+        // 붙었다 끊기를 반복하면 방 전체에 입장·퇴장 방송과 채팅 기록 전송이 생긴다
+        const wait = this.rateLimiter.admitConnect(userInfo.sub, this.logger);
+        if (wait > 0) {
+          const err = new Error(TOO_MANY_CONNECTIONS_MESSAGE) as Error & {
+            data?: unknown;
+          };
+          err.data = { reason: 'too-many-connections', retryAfterMs: wait };
+          return next(err);
+        }
         closeWhenTokenExpires(socket, userInfo.exp);
 
         // 2) socket.data에 저장
@@ -185,6 +197,8 @@ export abstract class RoomNamespaceGateway
           () => this.roomService.getStage(roomId),
           this.logger,
         );
+        // 한 사용자가 너무 많이 붙어 있으면 가장 오래된 연결을 끊는다
+        this.rateLimiter.trackConnection(client, userInfo.userId, this.logger);
         // 붙어 있는 동안 정지·로그아웃되면 끊는다
         watchMemberStatus(client, this.memberStatus);
         client.emit('chat-messages', this.roomService.getChatMessages(roomId));
