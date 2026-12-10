@@ -4,7 +4,8 @@ import { createHash, timingSafeEqual } from 'node:crypto';
  * Spring ↔ Socket 서버 간 키(X-Room-Key)를 방향별로 나눈다(RX-6).
  * - SPRING_TO_SOCKET_KEY: Spring 이 방 준비·나가기·사진 일괄 삭제를 부를 때 보내고, 여기 RoomKeyGuard 가 검사한다.
  * - SOCKET_TO_SPRING_KEY: 여기서 결과 저장을 부를 때 보내고, Spring 이 검사한다.
- * 새 값이 없으면 예전 ROOM_RESULT_KEY 를 대신 써서 Spring·Socket 배포 순서와 상관없이 그대로 돈다.
+ * 새 값이 없으면 예전 ROOM_RESULT_KEY 를 대신 써서 Spring·Socket 코드 배포 순서와 상관없이 그대로 돈다.
+ * 새 값을 넣을 때는 받는 쪽을 먼저 다시 띄운다(README 의 (1)~(4) 순서). 보내는 쪽은 새 값이 있으면 바로 그것만 보내기 때문이다.
  * 받는 쪽은 옮기는 동안 ROOM_RESULT_KEY 도 받는다. 두 서버에 새 값을 다 넣은 뒤 ROOM_RESULT_KEY 를 지우면 방향이 완전히 나뉜다.
  */
 const filled = (v: string | undefined): v is string => !!v && v.trim() !== '';
