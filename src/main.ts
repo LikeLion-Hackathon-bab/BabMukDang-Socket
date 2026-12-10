@@ -5,6 +5,8 @@ import { Logger, ValidationPipe } from '@nestjs/common';
 import { AllExceptionsFilter } from './domain/common/http-error.filter';
 import { clientOrigins } from './cors-origins';
 import { createAppLogger } from './domain/common/logger/app-logger';
+import { applyHttpTimeouts } from './http-timeouts';
+import type { Server } from 'node:http';
 
 async function bootstrap() {
   // 운영은 JSON 한 줄 로그, 개발은 Nest 기본 글자 로그. LOG_LEVEL·LOG_FORMAT 으로 바꾼다(app-logger.ts)
@@ -46,6 +48,8 @@ async function bootstrap() {
 
   const port = configService.get<number>('PORT') ?? 3000;
   const host = configService.get<string>('BIND_ADDRESS') ?? '0.0.0.0';
+  // Caddy 가 다시 쓰는 쉬는 연결을 Node 가 먼저 닫지 않게 한다(http-timeouts.ts)
+  applyHttpTimeouts(app.getHttpServer() as Server);
   await app.listen(port, host);
   logger.log(`HTTP·Socket.IO listening on ${host}:${port}`);
 }
