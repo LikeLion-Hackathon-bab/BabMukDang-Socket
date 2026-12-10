@@ -14,6 +14,7 @@ import {
 import type { RoomStoreService } from 'src/domain/room';
 import { ANNOUNCEMENT_ROOM_STORE } from 'src/namespace/announcement.handlers';
 import {
+  CONNECTION_REPLACED_EVENT,
   RATE_LIMITED_MESSAGE,
   TOO_MANY_CONNECTIONS_MESSAGE,
   WsRateLimiter,
@@ -127,6 +128,13 @@ describe('사용자별 연결 속도·동시 연결 수 제한', () => {
     }
     await sleep(200);
     expect(cs[0].socket.connected).toBe(false);
+    // 끊긴 연결은 까닭을 받는다(화면이 다시 붙지 않게)
+    expect(cs[0].of(CONNECTION_REPLACED_EVENT)).toEqual([
+      expect.objectContaining({ reason: 'too-many-sockets' }),
+    ]);
+    expect(
+      cs.slice(1).every((c) => c.of(CONNECTION_REPLACED_EVENT).length === 0),
+    ).toBe(true);
     expect(cs.slice(1).every((c) => c.socket.connected)).toBe(true);
     expect(limiter.openSockets('3')).toBe(5);
     // 하나를 닫으면 수가 줄어든다

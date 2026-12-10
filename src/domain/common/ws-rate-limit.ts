@@ -63,6 +63,16 @@ export const WS_RATE_LIMIT: WsRateLimitConfig = {
 
 export const TOO_MANY_CONNECTIONS_MESSAGE = 'Too many connections';
 
+/**
+ * 같은 사용자 소켓이 상한을 넘어 가장 오래된 소켓을 끊기 전에 그 소켓에 보낸다.
+ * 화면은 이 이벤트를 받으면 스스로 다시 붙지 않는다. 다시 붙으면 다른 탭을 끊고, 그 탭이 또 붙는 연쇄가 났다.
+ */
+export const CONNECTION_REPLACED_EVENT = 'connection-replaced';
+export const CONNECTION_REPLACED_PAYLOAD = {
+  reason: 'too-many-sockets',
+  message: '다른 탭이나 기기에서 대기실을 열어 이 연결을 닫았어요.',
+} as const;
+
 export const RATE_LIMITED_MESSAGE =
   '너무 빠르게 보내고 있어요. 잠시 후 다시 시도해 주세요.';
 
@@ -197,6 +207,8 @@ export class WsRateLimiter {
       logger?.warn(
         `Disconnecting ${oldest.id} (user ${userId}): over ${this.config.maxSocketsPerUser} sockets`,
       );
+      // 끊기 전에 까닭을 알린다. 같은 연결로 순서대로 가므로 disconnect 보다 먼저 닿는다(session-revoked 와 같은 방식)
+      oldest.emit(CONNECTION_REPLACED_EVENT, CONNECTION_REPLACED_PAYLOAD);
       oldest.disconnect(true);
     }
   }
