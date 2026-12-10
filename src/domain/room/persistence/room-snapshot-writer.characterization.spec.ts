@@ -69,6 +69,32 @@ describe('방 스냅샷 쓰기 고정 시험', () => {
     await s.onModuleDestroy();
   });
 
+  it('snapshotFlushMs 안의 변경(다른 틱의 채팅 여러 개)은 방마다 한 번만 쓰고, 종료 때는 기다리지 않고 쓴다', async () => {
+    const snap = new RecordingStore();
+    const s = make(snap);
+    s.snapshotFlushMs = 50;
+    seed(s, 'announcement:1');
+    for (let i = 0; i < 5; i++) {
+      s.addChatMessage('announcement:1', {
+        messageId: `m${i}`,
+        roomId: 'announcement:1',
+        user: { userId: '1' },
+        text: 'hi',
+        createdAt: new Date().toISOString(),
+      });
+      await tick();
+    }
+    expect(snap.calls).toEqual([]);
+    await wait(80);
+    expect(snap.calls).toEqual(['save announcement:1 waiting ok']);
+    s.setStage('announcement:1', 'location');
+    await s.onModuleDestroy();
+    expect(snap.calls).toEqual([
+      'save announcement:1 waiting ok',
+      'save announcement:1 location ok',
+    ]);
+  });
+
   it('저장이 실패하면 다음 변경이 없어도 간격 뒤 다시 쓴다', async () => {
     const snap = new RecordingStore();
     const s = make(snap);

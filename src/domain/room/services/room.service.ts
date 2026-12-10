@@ -106,6 +106,8 @@ export class RoomStoreService
   private destroying = false;
   /** 저장·삭제 실패 뒤 다시 시도하는 간격 */
   snapshotRetryMs = 2000;
+  /** 바뀐 방을 모아 쓰는 간격. 채팅마다 방 전체(채팅 100개 포함 약 20KB)를 쓰지 않게 한다. 시험은 0(같은 틱) */
+  snapshotFlushMs = process.env.NODE_ENV === 'test' ? 0 : 500;
   /**
    * 종료할 때 Spring 결과 저장 중인 방을 기다리는 최대 시간. 저장이 끝난 뒤 상태를 스냅샷에 남겨야
    * 다시 떴을 때 이미 확정된 방이 앞 단계로 돌아가지 않는다. 저장 요청은 5초 제한 + 1번 재시도(최대 약 10초)라 11초.

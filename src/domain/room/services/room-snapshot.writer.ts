@@ -7,6 +7,8 @@ import { serializeRoom } from '../persistence/room-snapshot.codec';
 export interface RoomSnapshotWriterSettings {
   /** 저장·삭제 실패 뒤 다시 시도하는 간격 */
   snapshotRetryMs: number;
+  /** 바뀐 방을 모아 쓰기까지 기다리는 시간. 0 이면 같은 틱 안의 변경만 모은다 */
+  snapshotFlushMs: number;
 }
 
 /** 스냅샷 쓰기가 방 저장소에 묻는 것 */
@@ -29,6 +31,7 @@ export class RoomSnapshotWriter {
   private readonly pendingRemovals = new Set<Id>();
   private retryTimer?: NodeJS.Timeout;
   private flushScheduled = false;
+  private flushTimer?: NodeJS.Timeout;
 
   constructor(
     private readonly settings: RoomSnapshotWriterSettings,
@@ -93,11 +96,20 @@ export class RoomSnapshotWriter {
     this.dirty.add(roomId);
     if (this.flushScheduled) return;
     this.flushScheduled = true;
-    setImmediate(() => void this.flush());
+    const ms = this.settings.snapshotFlushMs;
+    if (ms <= 0) {
+      setImmediate(() => void this.flush());
+      return;
+    }
+    // 채팅·준비처럼 잦은 변경을 모아 방마다 한 번만 쓴다. 종료 때는 onModuleDestroy 가 바로 flush 한다
+    this.flushTimer = setTimeout(() => void this.flush(), ms);
+    this.flushTimer.unref?.();
   }
 
   async flush(): Promise<void> {
     this.flushScheduled = false;
+    if (this.flushTimer) clearTimeout(this.flushTimer);
+    this.flushTimer = undefined;
     const snapshots = this.host.snapshots();
     if (!snapshots?.enabled) return;
     const ids = Array.from(this.dirty);
