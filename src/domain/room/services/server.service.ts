@@ -3,6 +3,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { HttpService } from '@nestjs/axios';
 import { AxiosError } from 'axios';
 import { lastValueFrom } from 'rxjs';
+import { socketToSpringKey } from '../../../internal-keys';
 
 /**
  * 방이 더 이상 유효하지 않아 닫아야 하는 저장 실패.
@@ -100,7 +101,7 @@ export function classifySaveError(e: unknown): MeetingSaveError {
   )
     return new MeetingSaveError(
       'rejected',
-      'ROOM_RESULT_KEY has characters not allowed in a header',
+      'SOCKET_TO_SPRING_KEY (or ROOM_RESULT_KEY) has characters not allowed in a header',
     );
   if (
     err?.code === 'ECONNABORTED' ||
@@ -173,7 +174,7 @@ export class ServerService {
     path: string,
     body: unknown,
   ): Promise<T | undefined> {
-    const key = process.env.ROOM_RESULT_KEY;
+    const key = socketToSpringKey();
     const origin = process.env.SPRING_API_SERVER;
     if (!key || !origin)
       throw new MeetingSaveError(
