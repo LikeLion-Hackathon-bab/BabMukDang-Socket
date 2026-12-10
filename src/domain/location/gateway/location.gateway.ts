@@ -108,8 +108,8 @@ export class LocationHandlers {
     const { candidateId } = payload;
 
     this.locationService.voteCandidate(roomId, candidateId, userInfo.userId);
-    this.logger.log(
-      `User ${userInfo.username} voted for location ${candidateId} in room ${roomId}`,
+    this.logger.debug(
+      `User ${userInfo.userId} voted for location ${candidateId} in room ${roomId}`,
     );
 
     const candidates = this.locationService.getCandidatesWithVoters(roomId);
