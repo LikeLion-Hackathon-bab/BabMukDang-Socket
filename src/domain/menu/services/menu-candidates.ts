@@ -1,6 +1,7 @@
 import type { MemberTaste, MenuRecommendation } from '../types/menu.type';
 import { MENU_PROFILE, type MenuProfile } from '../data/menu-profile';
 import { EXTRA_MENU_PROFILE } from '../data/extra-menu-profile';
+import { dishOf, sameDish } from '../data/same-dish';
 
 /** 투표에 올리는 메뉴 수 */
 export const MENU_BALLOT_SIZE = 6;
@@ -235,12 +236,21 @@ function rankBallotPool(
   placeFirst: Array<MenuRecommendation & { tier?: number }>,
 ): MenuRecommendation[] {
   const size = Number.MAX_SAFE_INTEGER;
+  // 제외한 메뉴의 같은 음식(감자탕을 빼면 뼈해장국도)도 뺀다
   const excludedKeys = new Set(
-    excluded.flatMap((e) => [e?.code, e?.label]).filter(Boolean) as string[],
+    excluded
+      .flatMap((e) => [
+        e?.code,
+        e?.label,
+        ...(typeof e?.code === 'string' ? sameDish(e.code.trim()) : []),
+      ])
+      .filter(Boolean) as string[],
   );
   const out: MenuRecommendation[] = [];
   const seenCodes = new Set<string>();
   const seenLabels = new Set<string>();
+  // 이름만 다른 같은 음식(뼈해장국·감자탕)은 한 칸만
+  const seenDishes = new Set<string>();
   const take = (
     m: Partial<MenuRecommendation>,
     fromAi: boolean,
@@ -250,10 +260,12 @@ function rankBallotPool(
     const code = m.code!.trim();
     const label = m.label!.trim();
     if (seenCodes.has(code) || seenLabels.has(label)) return;
+    if (seenDishes.has(dishOf(code))) return;
     if (excludedKeys.has(code) || excludedKeys.has(label)) return;
     if (!isMealMenu(code) || blockedByAllergy({ code, label }, tastes)) return;
     seenCodes.add(code);
     seenLabels.add(label);
+    seenDishes.add(dishOf(code));
     out.push(
       fitsPlace
         ? { code, label, recommended: fromAi, fitsPlace: true }

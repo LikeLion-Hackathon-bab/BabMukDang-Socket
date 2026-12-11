@@ -13,7 +13,7 @@
  *   npm run menu:sync -- <TimeToEat 경로>    menu-profile.ts 를 다시 쓴다
  *   npm run menu:check -- <TimeToEat 경로>   두 표 중 하나라도 다르면 실패(exit 1)
  */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -22,6 +22,10 @@ const OUT = join(ROOT, 'src/domain/menu/data/menu-profile.ts');
 const EXTRA_FIXTURE = join(
   ROOT,
   'test/fixtures/timetoeat-menu/extra-meals.tsv',
+);
+const SAME_DISH_FIXTURE = join(
+  ROOT,
+  'test/fixtures/timetoeat-menu/same-dish.tsv',
 );
 
 export function render(base) {
@@ -92,6 +96,21 @@ function main() {
     console.error(
       'test/fixtures/timetoeat-menu/extra-meals.tsv 가 TimeToEat extra-meals.tsv 와 다릅니다. node scripts/sync-extra-meals.mjs <TimeToEat 경로> 로 다시 만드세요.',
     );
+  }
+  // 같은 음식 묶음 복사본(src/domain/menu/data/same-dish.ts 의 원본). Spring 에 아직 없으면 건너뛴다
+  const sameDishSpring = join(dir, 'same-dish.tsv');
+  if (existsSync(sameDishSpring)) {
+    if (
+      readFileSync(sameDishSpring, 'utf8') !==
+      readFileSync(SAME_DISH_FIXTURE, 'utf8')
+    ) {
+      ok = false;
+      console.error(
+        'test/fixtures/timetoeat-menu/same-dish.tsv 가 TimeToEat same-dish.tsv 와 다릅니다. 복사하고 src/domain/menu/data/same-dish.ts 도 같게 고치세요.',
+      );
+    }
+  } else {
+    console.warn('TimeToEat 에 same-dish.tsv 가 아직 없어 비교를 건너뜁니다');
   }
   if (!ok) process.exit(1);
   console.log(
