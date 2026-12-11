@@ -636,7 +636,13 @@ describe('메뉴 투표 후보: 새 메뉴와 종류 섞기(D-RECO C2·C3)', () 
         koreanAi,
         [],
         MENU_BALLOT_SIZE,
-        [{ likes: [WESTERN] }, { likes: [WESTERN] }, { dislikes: [WESTERN] }],
+        // 좋아하는 사람이 셋이라 점수 합(3-2)은 양수여도 한 명이 싫어하면 올리지 않는다
+        [
+          { likes: [WESTERN] },
+          { likes: [WESTERN] },
+          { likes: [WESTERN] },
+          { dislikes: [WESTERN] },
+        ],
         [],
         [],
         seeded(seed),
