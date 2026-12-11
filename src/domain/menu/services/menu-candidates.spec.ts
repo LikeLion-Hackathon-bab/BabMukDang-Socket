@@ -210,6 +210,28 @@ describe('메뉴 투표 후보: 식사 메뉴와 참여자 취향', () => {
       expect.arrayContaining(['01015019', '01015013', '10012003']),
     );
   });
+  it('유제품 알레르기면 규카츠·히레카츠·가츠동도, 생선 알레르기면 메밀국수도 올리지 않는다', () => {
+    const menus = [
+      { code: '96010011', label: '규카츠' },
+      { code: '96010012', label: '히레카츠' },
+      { code: '96010003', label: '가츠동' },
+      { code: '02011012', label: '메밀국수' },
+      { code: '04017001', label: '된장찌개' },
+    ];
+    const dairy = buildMenuBallot(menus, [], MENU_BALLOT_SIZE, [
+      { allergies: ['90020002'] },
+    ]).map((m) => m.code);
+    expect(dairy).not.toContain('96010011');
+    expect(dairy).not.toContain('96010012');
+    expect(dairy).not.toContain('96010003');
+    expect(dairy).toContain('02011012');
+    const fish = buildMenuBallot(menus, [], MENU_BALLOT_SIZE, [
+      { allergies: ['90020006'] },
+    ]).map((m) => m.code);
+    expect(fish).not.toContain('02011012');
+    expect(fish).toContain('04017001');
+  });
+
   it('재료 정보가 없는 메뉴는 알레르기 등록자가 있는 방에 올리지 않는다(#97)', () => {
     const unknown = [
       { code: '99999901', label: '미확인 새우튀김' },
