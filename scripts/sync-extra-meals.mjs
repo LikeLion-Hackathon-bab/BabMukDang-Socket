@@ -51,7 +51,7 @@ const q = (xs) => `[${xs.map((x) => `'${x}'`).join(', ')}]`;
 const body = rows
   .map(
     (r) =>
-      `  '${r.code}': { m: 1, c: ${q(r.c)}, a: ${q(r.a)}, allergyKnown: ${r.known} }, // ${r.label}`,
+      `  '${r.code}': { m: 1, c: ${q(r.c)}, a: ${q(r.a)}, allergyKnown: ${r.known}, label: '${r.label}' },`,
   )
   .join('\n');
 
@@ -62,11 +62,13 @@ writeFileSync(
  * 손으로 고치지 않는다. Spring 파일이 바뀌면 \`node scripts/sync-extra-meals.mjs <timetoeat 경로>\` 로 다시 만든다.
  * - a: 싫어할 수 있는 재료(넷째 칸) + 알레르기 재료(다섯째 칸)
  * - allergyKnown: 다섯째 칸이 있는 줄. false 면 재료를 모르는 메뉴로 보고 알레르기 등록자에게 올리지 않는다
+ * - label: 메뉴 이름(넷째 칸). 조율방 메뉴판에 새 메뉴를 올릴 때 쓴다
  */
 import type { MenuProfile } from './menu-profile';
 
 export interface ExtraMenuProfile extends MenuProfile {
   allergyKnown: boolean;
+  label: string;
 }
 
 // prettier-ignore
