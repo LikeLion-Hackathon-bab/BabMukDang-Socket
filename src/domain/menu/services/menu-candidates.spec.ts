@@ -532,3 +532,46 @@ describe('새 메뉴(9로 시작) 프로필: Spring extra-meals.tsv 와 같은 �
     expect(out).toContain('모둠초밥');
   });
 });
+
+describe('메뉴 투표 후보: 이름만 다른 같은 음식', () => {
+  const soups = [
+    { code: '04012004', label: '뼈다귀해장국' },
+    { code: '04013003', label: '감자탕' },
+    { code: '04013024', label: '뼈해장국' },
+    { code: '05012003', label: '돼지고기수육' },
+    { code: '94010009', label: '보쌈' },
+    { code: '04017001', label: '된장찌개' },
+  ];
+
+  it('뼈해장국·뼈다귀해장국·감자탕, 수육·보쌈은 한 칸만 오른다', () => {
+    const out = buildMenuBallot(soups, [], MENU_BALLOT_SIZE).map(
+      (m) => m.label,
+    );
+    expect(out.slice(0, 3)).toEqual([
+      '뼈다귀해장국',
+      '돼지고기수육',
+      '된장찌개',
+    ]);
+    expect(out).not.toContain('감자탕');
+    expect(out).not.toContain('뼈해장국');
+    expect(out).not.toContain('보쌈');
+    expect(out).toHaveLength(MENU_BALLOT_SIZE); // 기본 메뉴로 채운다
+  });
+
+  it('제외한 메뉴(감자탕)의 같은 음식도 빼고, 다시 추천받기에 이름만 바뀐 같은 음식이 오르지 않는다', () => {
+    const out = buildMenuBallot(
+      soups,
+      [{ code: '04013003', label: '감자탕' }],
+      MENU_BALLOT_SIZE,
+    ).map((m) => m.code);
+    expect(out).not.toContain('04012004');
+    expect(out).not.toContain('04013024');
+    // 앞 메뉴판에 수육이 있었으면 보쌈은 새 메뉴가 아니다
+    const next = buildMenuBallot(
+      soups,
+      [{ code: '05012003', label: '돼지고기수육' }],
+      MENU_BALLOT_SIZE,
+    ).map((m) => m.code);
+    expect(next).not.toContain('94010009');
+  });
+});
