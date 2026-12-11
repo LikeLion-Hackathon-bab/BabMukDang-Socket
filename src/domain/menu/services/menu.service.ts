@@ -19,6 +19,8 @@ export class MenuService extends BaseService<MenuStore> {
   private readonly logger = new Logger(MenuService.name);
   /** 방별 진행 중인 초기화 */
   private readonly inflight = new Map<string, Promise<MenuStore>>();
+  /** 새 메뉴를 섞는 무작위 값. 시험에서 시드 있는 함수로 바꿔 메뉴판을 다시 만들 수 있게 한다 */
+  random: () => number = Math.random;
   /** AI 추천 시간 제한. 넘으면 기본 메뉴로 메뉴판을 만든다(재리뷰 V1-4) */
   recommendTimeoutMs = 5000;
 
@@ -225,6 +227,8 @@ export class MenuService extends BaseService<MenuStore> {
       undefined,
       tastes,
       placeFirst,
+      [],
+      this.random,
     );
     if (shown.length > 0 && availableMenus.length < MENU_BALLOT_SIZE) {
       const refill = buildMenuBallot(
@@ -234,6 +238,7 @@ export class MenuService extends BaseService<MenuStore> {
         tastes,
         placeFirst,
         availableMenus,
+        this.random,
       );
       availableMenus = [...availableMenus, ...refill];
     }

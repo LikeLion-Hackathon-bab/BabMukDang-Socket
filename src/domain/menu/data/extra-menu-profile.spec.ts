@@ -15,7 +15,7 @@ function parseSpringExtras() {
     cell.trim() ? cell.trim().split(/\s*,\s*/) : [];
   const out: Record<
     string,
-    { m: 1; c: string[]; a: string[]; allergyKnown: boolean }
+    { m: 1; c: string[]; a: string[]; allergyKnown: boolean; label: string }
   > = {};
   for (const line of readFileSync(FIXTURE, 'utf8').split('\n')) {
     if (!line.trim() || line.startsWith('#')) continue;
@@ -24,7 +24,13 @@ function parseSpringExtras() {
     const a = codes(f[2]);
     if (known && f[4].trim() !== '-')
       for (const c of codes(f[4])) if (!a.includes(c)) a.push(c);
-    out[f[0].trim()] = { m: 1, c: codes(f[1]), a, allergyKnown: known };
+    out[f[0].trim()] = {
+      m: 1,
+      c: codes(f[1]),
+      a,
+      allergyKnown: known,
+      label: f[3].trim(),
+    };
   }
   return out;
 }

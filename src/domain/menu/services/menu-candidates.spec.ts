@@ -5,8 +5,11 @@ import {
   buildMenuBallot,
   FALLBACK_MENUS,
   isBallotMenu,
+  kindOf,
+  MAX_SAME_KIND,
   MENU_BALLOT_SIZE,
   profileOf,
+  shuffledExtraMenus,
   tasteScore,
 } from './menu-candidates';
 import { placeMenus } from '../data/place-menu';
@@ -164,7 +167,10 @@ describe('메뉴 투표 후보: 식사 메뉴와 참여자 취향', () => {
     ]);
     const labels = out.map((m) => m.label);
     expect(labels.slice(0, 2)).toEqual(['짬뽕', '간자장']);
-    expect(labels.indexOf('돈가스')).toBeGreaterThan(labels.indexOf('불고기'));
+    // 둘 다 좋아하는 중식 새 메뉴(D-RECO C2)가 위로 올라와 싫어하는 돈가스는 아예 빠질 수 있다.
+    // 올라와 있다면 불고기보다 뒤다
+    const katsu = labels.indexOf('돈가스');
+    expect(katsu === -1 || katsu > labels.indexOf('불고기')).toBe(true);
   });
 
   it('취향이 없으면 추천 순서를 그대로 지킨다', () => {
@@ -366,9 +372,12 @@ describe('메뉴 투표 후보: 소수 취향도 한 칸(AI3-02)', () => {
     ]);
     expect(out).toHaveLength(MENU_BALLOT_SIZE);
     expect(out.map((m) => m.label)).toContain('까르보나라');
-    // 맨 뒤 칸 하나만 바꾼다
-    expect(out.slice(0, 5).map((m) => m.label)).toEqual(
-      korean.slice(0, 5).map((m) => m.label),
+    // 한식은 앞 순서 그대로 절반(MAX_SAME_KIND)까지 남는다(D-RECO C3 종류 섞기)
+    expect(out.slice(0, MAX_SAME_KIND).map((m) => m.label)).toEqual(
+      korean.slice(0, MAX_SAME_KIND).map((m) => m.label),
+    );
+    expect(out.filter((m) => kindOf(m.code) === KOREAN)).toHaveLength(
+      MAX_SAME_KIND,
     );
   });
 
@@ -393,28 +402,40 @@ describe('메뉴 투표 후보: 소수 취향도 한 칸(AI3-02)', () => {
   });
 
   it('바꾸는 칸은 최대 2칸이고 다른 사람의 하나뿐인 좋아하는 메뉴는 지킨다', () => {
+    // 종류 섞기(D-RECO C3)가 끼어들지 않게 앞 6칸을 한식 3 + 중식 3 으로 둔다
+    const chinese = [
+      { code: '02011029', label: '짬뽕' },
+      { code: '01014003', label: '짜장밥' },
+      { code: '02011001', label: '간자장' },
+    ];
     const out = buildMenuBallot(
       [
-        ...korean.slice(0, 6),
-        { code: '01014003', label: '짜장밥' }, // 중식
+        ...korean.slice(0, 3),
+        ...chinese,
         western[0],
-        { code: '01014008', label: '규동' }, // 일식·한식
+        { code: '02011020', label: '쌀국수' }, // 아시안
+        western[1],
       ],
       [],
       MENU_BALLOT_SIZE,
       [
-        { likes: [KOREAN] },
-        { likes: ['90010002'] }, // 중식
-        { likes: [WESTERN] },
-        { customLikes: ['떡볶이'] }, // 후보에 없음
+        { likes: [KOREAN, '90010002'] },
+        { likes: [KOREAN, '90010002'] },
+        { customLikes: ['간자장'] }, // 하나뿐인 좋아하는 메뉴(맨 뒤 칸)
+        { customLikes: ['까르보나라'] },
+        { customLikes: ['쌀국수'] },
+        { customLikes: ['토마토스파게티'] }, // 세 번째로 빠진 사람: 바꿀 칸이 없다
       ],
     );
     const labels = out.map((m) => m.label);
-    expect(labels).toContain('짜장밥');
+    expect(labels).toHaveLength(MENU_BALLOT_SIZE);
+    expect(labels).toContain('간자장');
     expect(labels).toContain('까르보나라');
+    expect(labels).toContain('쌀국수');
+    expect(labels).not.toContain('토마토스파게티');
     expect(
       labels.filter((l) => korean.some((k) => k.label === l)),
-    ).toHaveLength(4);
+    ).toHaveLength(MAX_SAME_KIND);
   });
 
   it('식당 종류 메뉴(fitsPlace) 칸은 바꾸지 않는다', () => {
@@ -429,14 +450,13 @@ describe('메뉴 투표 후보: 소수 취향도 한 칸(AI3-02)', () => {
     expect(out.every((m) => m.fitsPlace)).toBe(true);
   });
 
-  it('좋아하는 종류를 적지 않은 사람만 있으면 예전과 같다', () => {
+  it('좋아하는 종류를 적지 않은 사람만 있으면 취향 칸 바꾸기를 하지 않는다', () => {
+    // 종류 섞기(D-RECO C3)는 취향과 상관없이 하므로 취향이 없을 때와 같은 메뉴판이면 된다
     const out = buildMenuBallot([...korean, ...western], [], MENU_BALLOT_SIZE, [
       { allergies: [] },
       {},
     ]);
-    expect(out.map((m) => m.label)).toEqual(
-      korean.slice(0, 6).map((m) => m.label),
-    );
+    expect(out).toEqual(buildMenuBallot([...korean, ...western]));
   });
 });
 
@@ -487,6 +507,7 @@ describe('새 메뉴(9로 시작) 프로필: Spring extra-meals.tsv 와 같은 �
       c: ['90010004'],
       a: [],
       allergyKnown: false,
+      label: '시험메뉴',
     };
     try {
       const m = { code: '99990001', label: '시험메뉴' };
@@ -551,5 +572,232 @@ describe('메뉴 투표 후보: 이름만 다른 같은 음식', () => {
       MENU_BALLOT_SIZE,
     ).map((m) => m.code);
     expect(next).not.toContain('94010009');
+  });
+});
+
+/** 시드 있는 무작위(mulberry32). 같은 시드면 같은 순서 */
+function seeded(seed: number): () => number {
+  let a = seed;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+describe('메뉴 투표 후보: 새 메뉴와 종류 섞기(D-RECO C2·C3)', () => {
+  const WESTERN = '90010004';
+  const ASIAN = '90010005';
+  // 추천 AI 는 대부분 한식을 준다
+  const koreanAi = [
+    { code: '04017001', label: '된장찌개' },
+    { code: '04013002', label: '갈비탕' },
+    { code: '04013015', label: '설렁탕' },
+    { code: '04013004', label: '곰탕' },
+    { code: '04013014', label: '삼계탕' },
+    { code: '04013023', label: '육개장' },
+    { code: '04019004', label: '순두부찌개' },
+    { code: '01015010', label: '제육덮밥' },
+  ];
+  const isExtra = (code: string) => !!EXTRA_MENU_PROFILE[code];
+
+  it('새 메뉴 목록은 76개 전부이고 이름이 있으며, 같은 시드면 같은 순서다', () => {
+    const a = shuffledExtraMenus(seeded(7));
+    expect(a).toHaveLength(Object.keys(EXTRA_MENU_PROFILE).length);
+    expect(a.every((m) => m.label.trim().length > 0)).toBe(true);
+    expect(shuffledExtraMenus(seeded(7))).toEqual(a);
+    expect(shuffledExtraMenus(seeded(8))).not.toEqual(a);
+  });
+
+  it('양식을 좋아하는 방이면 AI 가 한식만 줘도 양식 새 메뉴가 오른다(추천 표시는 false)', () => {
+    const out = buildMenuBallot(
+      koreanAi,
+      [],
+      MENU_BALLOT_SIZE,
+      [{ likes: [WESTERN] }, { likes: [WESTERN] }],
+      [],
+      [],
+      seeded(1),
+    );
+    const extras = out.filter((m) => isExtra(m.code));
+    expect(extras.length).toBeGreaterThan(0);
+    expect(extras.every((m) => m.recommended === false)).toBe(true);
+    expect(extras.every((m) => kindOf(m.code) === WESTERN)).toBe(true);
+    // 양식도 절반까지만
+    expect(out.filter((m) => kindOf(m.code) === WESTERN).length).toBeLessThan(
+      MAX_SAME_KIND + 1,
+    );
+  });
+
+  it('한 명이라도 싫어하는 종류의 새 메뉴는 올리지 않는다', () => {
+    for (let seed = 1; seed <= 10; seed++) {
+      const out = buildMenuBallot(
+        koreanAi,
+        [],
+        MENU_BALLOT_SIZE,
+        [{ likes: [WESTERN] }, { likes: [WESTERN] }, { dislikes: [WESTERN] }],
+        [],
+        [],
+        seeded(seed),
+      );
+      expect(out.filter((m) => isExtra(m.code))).toEqual([]);
+    }
+  });
+
+  it('같은 시드면 같은 메뉴판, 시드를 넣지 않아도 6칸이다', () => {
+    const tastes = [{ likes: [ASIAN] }, { likes: [WESTERN] }];
+    const a = buildMenuBallot(koreanAi, [], 6, tastes, [], [], seeded(3));
+    const b = buildMenuBallot(koreanAi, [], 6, tastes, [], [], seeded(3));
+    expect(a).toEqual(b);
+    expect(buildMenuBallot(koreanAi, [], 6, tastes)).toHaveLength(6);
+  });
+
+  it('아무도 좋아하지 않는 새 메뉴는 AI 후보·기본 메뉴를 밀어내지 않는다', () => {
+    const out = buildMenuBallot([koreanAi[0]], [], 6, [], [], [], seeded(2));
+    expect(out.some((m) => isExtra(m.code))).toBe(false);
+    expect(out[0].label).toBe('된장찌개');
+    expect(out.slice(1).every((m) => m.recommended === false)).toBe(true);
+  });
+
+  it('알레르기가 있으면 재료가 겹치거나 재료를 모르는 새 메뉴는 시드와 상관없이 올리지 않는다', () => {
+    const tastes = [
+      { likes: [WESTERN, ASIAN, '90010003', '90010002'] },
+      { allergies: ['90020002'] }, // 유제품
+      { customAllergies: ['새우'] },
+    ];
+    for (let seed = 1; seed <= 30; seed++) {
+      const out = buildMenuBallot(
+        koreanAi,
+        [],
+        6,
+        tastes,
+        [],
+        [],
+        seeded(seed),
+      );
+      expect(out).toHaveLength(MENU_BALLOT_SIZE);
+      for (const m of out.filter((x) => isExtra(x.code))) {
+        const p = EXTRA_MENU_PROFILE[m.code];
+        expect(p.allergyKnown).toBe(true);
+        expect(p.a).not.toContain('90020002');
+        expect(m.label).not.toContain('새우');
+      }
+    }
+  });
+
+  it('제외한 메뉴·앞 메뉴판에 나온 새 메뉴는 다시 올리지 않는다', () => {
+    const tastes = [{ likes: [WESTERN] }];
+    const first = buildMenuBallot(koreanAi, [], 6, tastes, [], [], seeded(4));
+    const shownExtras = first.filter((m) => isExtra(m.code));
+    expect(shownExtras.length).toBeGreaterThan(0);
+    const second = buildMenuBallot(
+      koreanAi,
+      first,
+      6,
+      tastes,
+      [],
+      [],
+      seeded(4),
+    );
+    const again = second.filter((m) =>
+      shownExtras.some((s) => s.code === m.code),
+    );
+    expect(again).toEqual([]);
+  });
+
+  it('추천 서버가 실패하면 기본 메뉴가 AI 자리를 맡고, 좋아하는 새 메뉴가 같이 오른다', () => {
+    // 취향이 없으면 기본 메뉴만(종류 섞기로 한식은 절반까지)
+    const plain = buildMenuBallot([], [], 6, [], [], [], seeded(5));
+    expect(
+      plain.every((m) => FALLBACK_MENUS.some((f) => f.code === m.code)),
+    ).toBe(true);
+    expect(plain.every((m) => m.recommended === false)).toBe(true);
+    expect(
+      plain.filter((m) => kindOf(m.code) === '90010001').length,
+    ).toBeLessThanOrEqual(MAX_SAME_KIND);
+    const liked = buildMenuBallot(
+      [],
+      [],
+      6,
+      [{ likes: [ASIAN] }, { likes: [ASIAN] }],
+      [],
+      [],
+      seeded(5),
+    );
+    expect(liked.some((m) => kindOf(m.code) === ASIAN)).toBe(true);
+  });
+
+  it('다른 종류 후보가 있으면 한 종류는 절반까지만 먼저 올린다', () => {
+    const ai = [
+      ...koreanAi,
+      { code: '02011029', label: '짬뽕' },
+      { code: '01016011', label: '연어초밥' },
+      { code: '02011023', label: '까르보나라' },
+    ];
+    const out = buildMenuBallot(ai, [], 6, [], [], [], seeded(6));
+    expect(out.map((m) => m.label)).toEqual([
+      '된장찌개',
+      '갈비탕',
+      '설렁탕',
+      '짬뽕',
+      '연어초밥',
+      '까르보나라',
+    ]);
+    // 다른 종류가 없으면 같은 종류로 채운다
+    const only = buildMenuBallot(koreanAi, [], 6, [], [], [], seeded(6));
+    expect(only.map((m) => m.label)).toEqual(
+      koreanAi.slice(0, 6).map((m) => m.label),
+    );
+  });
+
+  it('누가 싫어하는 메뉴는 종류 섞기로 앞당기지 않는다', () => {
+    const ai = [...koreanAi, { code: '02011029', label: '짬뽕' }];
+    const out = buildMenuBallot(
+      ai,
+      [],
+      6,
+      [{ dislikes: ['90010002'] }], // 중식 싫어함
+      [],
+      [],
+      seeded(6),
+    );
+    expect(out.map((m) => m.label)).not.toContain('짬뽕');
+  });
+});
+
+describe('MenuService 메뉴판 무작위 시드', () => {
+  it('random 을 같은 시드로 바꾸면 같은 메뉴판을 만든다', async () => {
+    const make = async (seed: number) => {
+      const store = new RoomStoreService({
+        log: () => {},
+        error: () => {},
+        warn: () => {},
+      } as never);
+      store.seedFromAnnouncement('announcement:7', {
+        participants: [{ userId: '1', userName: 'a' }],
+        recentMenu: [],
+      } as never);
+      store.getRoom('announcement:7')!.tastes = new Map([
+        ['1', { likes: ['90010004', '90010005'] }],
+      ]);
+      const svc = new MenuService(store);
+      svc.random = seeded(seed);
+      jest
+        .spyOn(svc, 'getMenuRecommendation')
+        .mockResolvedValue([{ code: '04017001', label: '된장찌개' }]);
+      const state = await (
+        svc as unknown as {
+          createInitialState: (id: string) => Promise<{
+            availableMenus: { code: string }[];
+          }>;
+        }
+      ).createInitialState('announcement:7');
+      return state.availableMenus.map((m) => m.code);
+    };
+    const a = await make(11);
+    expect(a).toHaveLength(MENU_BALLOT_SIZE);
+    expect(a.some((c) => !!EXTRA_MENU_PROFILE[c])).toBe(true);
+    expect(await make(11)).toEqual(a);
   });
 });
