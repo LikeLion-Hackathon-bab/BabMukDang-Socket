@@ -2,6 +2,7 @@ import type { MemberTaste, MenuRecommendation } from '../types/menu.type';
 import { MENU_PROFILE, type MenuProfile } from '../data/menu-profile';
 import { EXTRA_MENU_PROFILE } from '../data/extra-menu-profile';
 import { dishOf, sameDish } from '../data/same-dish';
+import { heavyForBreakfast } from '../data/breakfast-heavy';
 
 /** 투표에 올리는 메뉴 수 */
 export const MENU_BALLOT_SIZE = 6;
@@ -165,16 +166,42 @@ export function buildMenuBallot(
   // 메뉴판에 이미 올라 있는 메뉴(다시 추천받기에서 모자란 칸만 채울 때). 취향 1칸 확인에 같이 센다
   already: MenuRecommendation[] = [],
   random: () => number = Math.random,
+  // 약속 시각(없으면 지금)이 한국 시각 아침이면 true. 치킨·족발 같은 무거운 메뉴를 맨 뒤로 보낸다
+  breakfast = false,
 ): MenuRecommendation[] {
-  const { head, tail } = rankBallotPool(
+  const ranked = rankBallotPool(
     recommended,
     excluded,
     tastes,
     placeFirst,
     random,
   );
+  const { head, tail } = breakfast ? lightFirst(ranked) : ranked;
   const pool = mixKinds(head, tail, size, tastes, already);
   return guaranteeEachTaste(pool, size, tastes, already);
+}
+
+/**
+ * 아침 메뉴판: 무거운 메뉴(breakfast-heavy)를 앞 후보에서 빼 맨 뒤로 보낸다. 빼지는 않는다.
+ * 가벼운 메뉴(기본 메뉴·새 메뉴 포함)가 먼저 칸을 채우고, 그래도 모자라면 무거운 메뉴로 채운다.
+ * Spring 개인 추천(MenuRecommendationService.forMealTime)과 같은 규칙이다.
+ */
+function lightFirst(pool: {
+  head: MenuRecommendation[];
+  tail: MenuRecommendation[];
+}): {
+  head: MenuRecommendation[];
+  tail: MenuRecommendation[];
+} {
+  const heavy = (m: MenuRecommendation) => heavyForBreakfast(m.code);
+  return {
+    head: pool.head.filter((m) => !heavy(m)),
+    tail: [
+      ...pool.tail.filter((m) => !heavy(m)),
+      ...pool.head.filter(heavy),
+      ...pool.tail.filter(heavy),
+    ],
+  };
 }
 
 /** 한 메뉴판에 같은 종류는 절반(올림)까지만 먼저 올린다. Spring 개인 추천 diversify 와 같은 규칙 */

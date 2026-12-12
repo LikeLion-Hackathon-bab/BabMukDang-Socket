@@ -14,6 +14,7 @@ import {
 } from './menu-candidates';
 import { placeMenus } from '../data/place-menu';
 import { EXTRA_MENU_PROFILE } from '../data/extra-menu-profile';
+import { heavyForBreakfast } from '../data/breakfast-heavy';
 
 const food = (n: number) =>
   Array.from({ length: n }, (_, i) => ({
@@ -87,6 +88,8 @@ describe('메뉴 투표 후보 거르기', () => {
       recentMenu: [],
     } as never);
     const svc = new MenuService(store);
+    // 05011001 은 아침에 뒤로 가는 메뉴다. CI 시각과 상관없게 한국 시각 낮으로 둔다
+    svc.now = () => Date.parse('2026-12-12T12:00:00+09:00');
     const original = global.fetch;
     let body: { top_k?: number } = {};
     global.fetch = jest.fn((_url: unknown, init?: { body?: string }) => {
@@ -811,6 +814,7 @@ describe('MenuService 메뉴판 무작위 시드', () => {
       ]);
       const svc = new MenuService(store);
       svc.random = seeded(seed);
+      svc.now = () => Date.parse('2026-12-12T12:00:00+09:00');
       jest
         .spyOn(svc, 'getMenuRecommendation')
         .mockResolvedValue([{ code: '04017001', label: '된장찌개' }]);
@@ -827,5 +831,101 @@ describe('MenuService 메뉴판 무작위 시드', () => {
     expect(a).toHaveLength(MENU_BALLOT_SIZE);
     expect(a.some((c) => !!EXTRA_MENU_PROFILE[c])).toBe(true);
     expect(await make(11)).toEqual(a);
+  });
+});
+
+describe('아침 메뉴판(약속 시각이 한국 시각 5시~10시 전)', () => {
+  const HEAVY_AI = [
+    { code: '10012005', label: '양념치킨' },
+    { code: '05012005', label: '족발' },
+    { code: '94010001', label: '삼겹살' },
+    { code: '01015018', label: '돼지국밥' },
+    { code: '01016020', label: '일반김밥' },
+    { code: '04017001', label: '된장찌개' },
+    { code: '03011008', label: '참치죽' },
+  ];
+
+  it('아침이면 무거운 메뉴를 빼고 가벼운 메뉴로 채운다', () => {
+    const out = buildMenuBallot(HEAVY_AI, [], 6, [], [], [], seeded(1), true);
+    expect(out).toHaveLength(MENU_BALLOT_SIZE);
+    expect(out.map((m) => m.label)).not.toContain('양념치킨');
+    expect(out.some((m) => heavyForBreakfast(m.code))).toBe(false);
+  });
+
+  it('아침이 아니면 원래 순서대로 올린다', () => {
+    const out = buildMenuBallot(HEAVY_AI, [], 6, [], [], [], seeded(1), false);
+    expect(out[0].label).toBe('양념치킨');
+  });
+
+  it('가벼운 메뉴가 모자라면 무거운 메뉴로 채워 메뉴판이 비지 않는다', () => {
+    // 모든 가벼운 메뉴를 뺀 것처럼: 무거운 메뉴만 남게 제외 목록에 나머지를 넣는다
+    const lightCodes = [
+      ...FALLBACK_MENUS,
+      ...Object.entries(EXTRA_MENU_PROFILE).map(([code, p]) => ({
+        code,
+        label: p.label,
+      })),
+      ...HEAVY_AI,
+    ].filter((m) => !heavyForBreakfast(m.code));
+    const out = buildMenuBallot(
+      HEAVY_AI,
+      lightCodes,
+      6,
+      [],
+      [],
+      [],
+      seeded(1),
+      true,
+    );
+    expect(out.length).toBeGreaterThan(0);
+    expect(out.every((m) => heavyForBreakfast(m.code))).toBe(true);
+  });
+
+  const roomWith = (meetingAt?: string) => {
+    const store = new RoomStoreService({
+      log: () => {},
+      error: () => {},
+      warn: () => {},
+    } as never);
+    store.seedFromAnnouncement('announcement:9', {
+      participants: [{ userId: '1', userName: 'a' }],
+      recentMenu: [],
+    } as never);
+    if (meetingAt) store.getRoom('announcement:9')!.meetingAt = meetingAt;
+    const svc = new MenuService(store);
+    svc.random = seeded(3);
+    jest.spyOn(svc, 'getMenuRecommendation').mockResolvedValue(HEAVY_AI);
+    const build = async () =>
+      (
+        await (
+          svc as unknown as {
+            createInitialState: (id: string) => Promise<{
+              availableMenus: { code: string; label: string }[];
+            }>;
+          }
+        ).createInitialState('announcement:9')
+      ).availableMenus;
+    return { svc, build };
+  };
+
+  it('메뉴판은 지금이 아니라 약속 시각을 본다', async () => {
+    // 지금은 밤이어도 약속이 아침 8시면 아침 메뉴판
+    const morning = roomWith('2026-12-13T08:00:00+09:00');
+    morning.svc.now = () => Date.parse('2026-12-12T22:00:00+09:00');
+    const a = await morning.build();
+    expect(a.some((m) => heavyForBreakfast(m.code))).toBe(false);
+
+    // 지금은 아침이어도 약속이 저녁 7시면 원래대로
+    const evening = roomWith('2026-12-12T19:00:00+09:00');
+    evening.svc.now = () => Date.parse('2026-12-12T07:00:00+09:00');
+    const b = await evening.build();
+    expect(b[0].label).toBe('양념치킨');
+  });
+
+  it('약속 시각을 모르면 지금 시각으로 본다', async () => {
+    const r = roomWith();
+    r.svc.now = () => Date.parse('2026-12-12T07:00:00+09:00');
+    const a = await r.build();
+    expect(a.some((m) => heavyForBreakfast(m.code))).toBe(false);
   });
 });
