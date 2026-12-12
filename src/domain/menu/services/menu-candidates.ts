@@ -178,7 +178,7 @@ export function buildMenuBallot(
   );
   const { head, tail } = breakfast ? lightFirst(ranked) : ranked;
   const pool = mixKinds(head, tail, size, tastes, already);
-  return guaranteeEachTaste(pool, size, tastes, already);
+  return guaranteeEachTaste(pool, size, tastes, already, breakfast);
 }
 
 /**
@@ -307,8 +307,12 @@ function guaranteeEachTaste(
   size: number,
   tastes: MemberTaste[],
   already: MenuRecommendation[] = [],
+  breakfast = false,
 ): MenuRecommendation[] {
   const out = pool.slice(0, size);
+  // 아침에는 가벼운 메뉴를 먼저 찾는다. 무거운 메뉴는 무거운 칸을 바꿀 때만 넣는다(가벼운 칸을 무거운 메뉴로 바꾸지 않기)
+  const heavy = (m: MenuRecommendation) =>
+    breakfast && heavyForBreakfast(m.code);
   const rest = pool.slice(size);
   const wanting = tastes.filter(hasLikes);
   let swaps = 0;
@@ -327,7 +331,9 @@ function guaranteeEachTaste(
           MAX_SAME_KIND
       );
     };
-    let pick = rest.findIndex((m) => fits(m) && !kindFull(m));
+    let pick = rest.findIndex((m) => fits(m) && !heavy(m) && !kindFull(m));
+    if (pick < 0) pick = rest.findIndex((m) => fits(m) && !heavy(m));
+    if (pick < 0) pick = rest.findIndex((m) => fits(m) && !kindFull(m));
     if (pick < 0) pick = rest.findIndex(fits);
     if (pick < 0) continue;
     // 다른 사람이 좋아하는 메뉴가 그것 하나뿐이면 그 칸은 지킨다
@@ -336,8 +342,11 @@ function guaranteeEachTaste(
         (o) =>
           likedBy(o, out[i]) && out.filter((m) => likedBy(o, m)).length === 1,
       );
+    const keep = (i: number) =>
+      out[i].fitsPlace || soleHit(i) || (heavy(rest[pick]) && !heavy(out[i]));
     let j = out.length - 1;
-    while (j >= 0 && (out[j].fitsPlace || soleHit(j))) j--;
+    while (j >= 0 && keep(j)) j--;
+    if (j < 0 && heavy(rest[pick])) continue;
     if (j < 0) break;
     const [m] = rest.splice(pick, 1);
     rest.unshift(out[j]);

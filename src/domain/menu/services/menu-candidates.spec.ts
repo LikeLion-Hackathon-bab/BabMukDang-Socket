@@ -4,6 +4,7 @@ import {
   blockedByAllergy,
   buildMenuBallot,
   FALLBACK_MENUS,
+  likedBy,
   isBallotMenu,
   kindOf,
   MAX_SAME_KIND,
@@ -404,6 +405,53 @@ describe('메뉴 투표 후보: 소수 취향도 한 칸(AI3-02)', () => {
     expect(out.filter((m) => kindOf(m.code) === KOREAN)).toHaveLength(
       MAX_SAME_KIND,
     );
+  });
+
+  it('아침에는 양식 몫이라도 가벼운 칸을 피자로 바꾸지 않고, 가벼운 양식이 있으면 그것을 넣는다', () => {
+    const pizza = { code: '93010001', label: '피자' };
+    const toast = { code: '91010005', label: '토스트' };
+    expect(heavyForBreakfast(pizza.code)).toBe(true);
+    expect(heavyForBreakfast(toast.code)).toBe(false);
+    const tastes = [
+      { likes: [KOREAN] },
+      { likes: [KOREAN] },
+      { likes: [WESTERN] },
+    ];
+    const ballot = (menus: typeof korean, breakfast: boolean) =>
+      buildMenuBallot(
+        menus,
+        [],
+        MENU_BALLOT_SIZE,
+        tastes,
+        [],
+        [],
+        () => 0.5,
+        breakfast,
+      ).map((m) => m.label);
+    // 가벼운 양식을 모두 뺀 방: 양식 몫이 피자뿐이면 낮에는 피자가 오르고, 아침에는 가벼운 칸을 피자로 바꾸지 않는다
+    const lightWestern = [
+      ...FALLBACK_MENUS,
+      ...Object.keys(EXTRA_MENU_PROFILE).map((code) => ({ code, label: code })),
+    ].filter(
+      (m) => likedBy({ likes: [WESTERN] }, m) && !heavyForBreakfast(m.code),
+    );
+    const onlyPizza = (breakfast: boolean) =>
+      buildMenuBallot(
+        [...korean, pizza],
+        lightWestern,
+        MENU_BALLOT_SIZE,
+        tastes,
+        [],
+        [],
+        () => 0.5,
+        breakfast,
+      ).map((m) => m.label);
+    expect(onlyPizza(false)).toContain('피자');
+    expect(onlyPizza(true)).not.toContain('피자');
+    // 가벼운 양식이 있으면 아침에도 양식 몫 한 칸은 지킨다
+    const withToast = ballot([...korean, pizza, toast], true);
+    expect(withToast).toContain('토스트');
+    expect(withToast).not.toContain('피자');
   });
 
   it('이미 좋아하는 메뉴가 있으면 바꾸지 않는다', () => {
