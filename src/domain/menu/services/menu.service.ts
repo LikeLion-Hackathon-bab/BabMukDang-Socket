@@ -13,6 +13,8 @@ import {
   MENU_RECOMMEND_TOP_K,
 } from './menu-candidates';
 import { placeMenus } from '../data/place-menu';
+import { isBreakfastAt, parseMeetingMs } from '../data/breakfast-heavy';
+import { toKstOffsetDateTime } from 'src/domain/room/services/meeting-time';
 
 @Injectable()
 export class MenuService extends BaseService<MenuStore> {
@@ -21,6 +23,8 @@ export class MenuService extends BaseService<MenuStore> {
   private readonly inflight = new Map<string, Promise<MenuStore>>();
   /** 새 메뉴를 섞는 무작위 값. 시험에서 시드 있는 함수로 바꿔 메뉴판을 다시 만들 수 있게 한다 */
   random: () => number = Math.random;
+  /** 지금 시각(ms). 약속 시각을 모를 때 아침 메뉴판인지 정한다. 시험에서 바꿀 수 있다 */
+  now: () => number = Date.now;
   /** AI 추천 시간 제한. 넘으면 기본 메뉴로 메뉴판을 만든다(재리뷰 V1-4) */
   recommendTimeoutMs = 5000;
 
@@ -204,6 +208,23 @@ export class MenuService extends BaseService<MenuStore> {
   }
 
   /**
+   * 메뉴판을 맞출 약속 시각(ms). 공고방은 meetingAt, 초대방은 앞 단계에서 정한 날짜·시간.
+   * 아직 모르면 지금 시각. 시험에서 now 를 바꿀 수 있게 this.now 를 쓴다
+   */
+  private meetingTimeMs(roomId: string): number {
+    const room = this.roomStore.getRoom(roomId);
+    const final = this.roomStore.getFinalState(roomId);
+    for (const iso of [
+      room?.meetingAt,
+      toKstOffsetDateTime(final?.date, final?.time),
+    ]) {
+      const ms = parseMeetingMs(iso);
+      if (Number.isFinite(ms)) return ms;
+    }
+    return this.now();
+  }
+
+  /**
    * 초기 상태를 생성합니다
    */
   private async createInitialState(roomId: string): Promise<MenuStore> {
@@ -221,6 +242,8 @@ export class MenuService extends BaseService<MenuStore> {
     const placeFirst = placeMenus(
       this.roomStore.getFinalState(roomId)?.location?.placeType?.key,
     );
+    // 약속 시각이 아침이면 치킨·족발 같은 무거운 메뉴를 뒤로 보낸다. 약속 시각을 모르면 지금 시각으로 본다
+    const breakfast = isBreakfastAt(this.meetingTimeMs(roomId));
     let availableMenus = buildMenuBallot(
       menus,
       [...excluded, ...shown],
@@ -229,6 +252,7 @@ export class MenuService extends BaseService<MenuStore> {
       placeFirst,
       [],
       this.random,
+      breakfast,
     );
     if (shown.length > 0 && availableMenus.length < MENU_BALLOT_SIZE) {
       const refill = buildMenuBallot(
@@ -239,6 +263,7 @@ export class MenuService extends BaseService<MenuStore> {
         placeFirst,
         availableMenus,
         this.random,
+        breakfast,
       );
       availableMenus = [...availableMenus, ...refill];
     }

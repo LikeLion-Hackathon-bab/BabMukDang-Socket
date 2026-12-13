@@ -23,6 +23,10 @@ const EXTRA_FIXTURE = join(
   ROOT,
   'test/fixtures/timetoeat-menu/extra-meals.tsv',
 );
+const BREAKFAST_HEAVY_FIXTURE = join(
+  ROOT,
+  'test/fixtures/timetoeat-menu/breakfast-heavy.tsv',
+);
 const SAME_DISH_FIXTURE = join(
   ROOT,
   'test/fixtures/timetoeat-menu/same-dish.tsv',
@@ -111,6 +115,23 @@ function main() {
     }
   } else {
     console.warn('TimeToEat 에 same-dish.tsv 가 아직 없어 비교를 건너뜁니다');
+  }
+  // 아침에 뒤로 보내는 메뉴 복사본(src/domain/menu/data/breakfast-heavy.ts 의 원본). Spring 에 아직 없으면 건너뛴다
+  const heavySpring = join(dir, 'breakfast-heavy.tsv');
+  if (existsSync(heavySpring)) {
+    if (
+      readFileSync(heavySpring, 'utf8') !==
+      readFileSync(BREAKFAST_HEAVY_FIXTURE, 'utf8')
+    ) {
+      ok = false;
+      console.error(
+        'test/fixtures/timetoeat-menu/breakfast-heavy.tsv 가 TimeToEat breakfast-heavy.tsv 와 다릅니다. 복사하고 src/domain/menu/data/breakfast-heavy.ts 도 같게 고치세요.',
+      );
+    }
+  } else {
+    console.warn(
+      'TimeToEat 에 breakfast-heavy.tsv 가 아직 없어 비교를 건너뜁니다',
+    );
   }
   if (!ok) process.exit(1);
   console.log(

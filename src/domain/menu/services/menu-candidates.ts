@@ -2,6 +2,7 @@ import type { MemberTaste, MenuRecommendation } from '../types/menu.type';
 import { MENU_PROFILE, type MenuProfile } from '../data/menu-profile';
 import { EXTRA_MENU_PROFILE } from '../data/extra-menu-profile';
 import { dishOf, sameDish } from '../data/same-dish';
+import { heavyForBreakfast } from '../data/breakfast-heavy';
 
 /** 투표에 올리는 메뉴 수 */
 export const MENU_BALLOT_SIZE = 6;
@@ -165,16 +166,42 @@ export function buildMenuBallot(
   // 메뉴판에 이미 올라 있는 메뉴(다시 추천받기에서 모자란 칸만 채울 때). 취향 1칸 확인에 같이 센다
   already: MenuRecommendation[] = [],
   random: () => number = Math.random,
+  // 약속 시각(없으면 지금)이 한국 시각 아침이면 true. 치킨·족발 같은 무거운 메뉴를 맨 뒤로 보낸다
+  breakfast = false,
 ): MenuRecommendation[] {
-  const { head, tail } = rankBallotPool(
+  const ranked = rankBallotPool(
     recommended,
     excluded,
     tastes,
     placeFirst,
     random,
   );
+  const { head, tail } = breakfast ? lightFirst(ranked) : ranked;
   const pool = mixKinds(head, tail, size, tastes, already);
-  return guaranteeEachTaste(pool, size, tastes, already);
+  return guaranteeEachTaste(pool, size, tastes, already, breakfast);
+}
+
+/**
+ * 아침 메뉴판: 무거운 메뉴(breakfast-heavy)를 앞 후보에서 빼 맨 뒤로 보낸다. 빼지는 않는다.
+ * 가벼운 메뉴(기본 메뉴·새 메뉴 포함)가 먼저 칸을 채우고, 그래도 모자라면 무거운 메뉴로 채운다.
+ * Spring 개인 추천(MenuRecommendationService.forMealTime)과 같은 규칙이다.
+ */
+function lightFirst(pool: {
+  head: MenuRecommendation[];
+  tail: MenuRecommendation[];
+}): {
+  head: MenuRecommendation[];
+  tail: MenuRecommendation[];
+} {
+  const heavy = (m: MenuRecommendation) => heavyForBreakfast(m.code);
+  return {
+    head: pool.head.filter((m) => !heavy(m)),
+    tail: [
+      ...pool.tail.filter((m) => !heavy(m)),
+      ...pool.head.filter(heavy),
+      ...pool.tail.filter(heavy),
+    ],
+  };
 }
 
 /** 한 메뉴판에 같은 종류는 절반(올림)까지만 먼저 올린다. Spring 개인 추천 diversify 와 같은 규칙 */
@@ -280,8 +307,12 @@ function guaranteeEachTaste(
   size: number,
   tastes: MemberTaste[],
   already: MenuRecommendation[] = [],
+  breakfast = false,
 ): MenuRecommendation[] {
   const out = pool.slice(0, size);
+  // 아침에는 가벼운 메뉴를 먼저 찾는다. 무거운 메뉴는 무거운 칸을 바꿀 때만 넣는다(가벼운 칸을 무거운 메뉴로 바꾸지 않기)
+  const heavy = (m: MenuRecommendation) =>
+    breakfast && heavyForBreakfast(m.code);
   const rest = pool.slice(size);
   const wanting = tastes.filter(hasLikes);
   let swaps = 0;
@@ -300,7 +331,9 @@ function guaranteeEachTaste(
           MAX_SAME_KIND
       );
     };
-    let pick = rest.findIndex((m) => fits(m) && !kindFull(m));
+    let pick = rest.findIndex((m) => fits(m) && !heavy(m) && !kindFull(m));
+    if (pick < 0) pick = rest.findIndex((m) => fits(m) && !heavy(m));
+    if (pick < 0) pick = rest.findIndex((m) => fits(m) && !kindFull(m));
     if (pick < 0) pick = rest.findIndex(fits);
     if (pick < 0) continue;
     // 다른 사람이 좋아하는 메뉴가 그것 하나뿐이면 그 칸은 지킨다
@@ -309,8 +342,11 @@ function guaranteeEachTaste(
         (o) =>
           likedBy(o, out[i]) && out.filter((m) => likedBy(o, m)).length === 1,
       );
+    const keep = (i: number) =>
+      out[i].fitsPlace || soleHit(i) || (heavy(rest[pick]) && !heavy(out[i]));
     let j = out.length - 1;
-    while (j >= 0 && (out[j].fitsPlace || soleHit(j))) j--;
+    while (j >= 0 && keep(j)) j--;
+    if (j < 0 && heavy(rest[pick])) continue;
     if (j < 0) break;
     const [m] = rest.splice(pick, 1);
     rest.unshift(out[j]);
