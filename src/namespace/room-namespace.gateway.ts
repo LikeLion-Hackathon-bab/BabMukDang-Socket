@@ -384,6 +384,20 @@ export abstract class RoomNamespaceGateway
     this.room.sendRoomSnapshot(client, roomId);
   }
 
+  /**
+   * 누가 준비했는지(ack 로 돌려줌). 대기실 재촉 알림이 아직 안 온 친구를 고를 때만 부른다.
+   * ready-state-changed 는 수만 보내므로 따로 묻는다(그 payload 는 그대로 둔다).
+   */
+  @SubscribeMessage('ready-users')
+  onReadyUsers(@WsRoom() roomId: string) {
+    const readyUserIds = Array.from(
+      this.roomService.getParticipants(roomId).values(),
+    )
+      .filter((p) => p.ready === true)
+      .map((p) => String(p.userId));
+    return { readyUserIds };
+  }
+
   // ===== Event routing to domain handlers =====
   @SubscribeMessage('chat-message')
   onChatMessage(

@@ -38,6 +38,7 @@ const COMMON_EVENTS = [
   'pick-menu',
   'pick-restaurant',
   'ready-state',
+  'ready-users',
   'recoordinate',
   'remove-location',
   'reroll-menu',
