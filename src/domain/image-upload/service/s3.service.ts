@@ -4,6 +4,7 @@ import {
   PutObjectCommand,
   ListObjectsV2Command,
   DeleteObjectsCommand,
+  DeleteObjectCommand,
   type S3ClientConfig,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
@@ -43,6 +44,14 @@ export const SIGNED_UPLOAD_HEADERS = new Set([
   'content-type',
   'content-length',
 ]);
+
+/** 그 회원이 올린 글 사진 키인가. 다른 회원·다른 폴더·경로 조작(..)은 받지 않는다 */
+export function isOwnArticleKey(memberId: string, key: string): boolean {
+  if (!/^[1-9][0-9]{0,18}$/.test(memberId)) return false;
+  return new RegExp(
+    `^articles/${memberId}/\\d{4}-\\d{2}-\\d{2}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.[a-z0-9]{2,5}$`,
+  ).test(key);
+}
 
 export class S3Service {
   // 설정은 한 번만 만든다. 두 번 부르면 키 설정 경고가 기동 때 두 번 찍혔다(재리뷰 R2-13)
@@ -90,6 +99,17 @@ export class S3Service {
       signableHeaders: SIGNED_UPLOAD_HEADERS,
     });
     return url;
+  }
+
+  /**
+   * 그 회원이 글 사진으로 올린 원본 한 장을 지운다(사장님 등록증 사진 30일 뒤 삭제).
+   * 키는 articles/{회원번호}/{날짜}/{uuid}.{확장자} 모양만 받는다. 없는 파일이어도 성공(여러 번 불러도 같다).
+   */
+  async deleteMemberUpload(memberId: string, key: string): Promise<void> {
+    if (!isOwnArticleKey(memberId, key)) throw new Error('invalid key');
+    await this.articleS3.send(
+      new DeleteObjectCommand({ Bucket: this.articleBucket, Key: key }),
+    );
   }
 
   /**
