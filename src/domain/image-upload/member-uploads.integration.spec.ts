@@ -20,6 +20,10 @@ describe('DELETE /api/members/:memberId/uploads', () => {
           deleted.push(memberId);
           return Promise.resolve(3);
         },
+        deleteMemberUpload: (memberId: string, key: string) => {
+          deleted.push(`${memberId}:${key}`);
+          return Promise.resolve();
+        },
       }),
     ));
   });
@@ -78,5 +82,52 @@ describe('DELETE /api/members/:memberId/uploads', () => {
         ).status,
       ).toBe(404);
     expect(deleted).toEqual([]);
+  });
+
+  describe('DELETE /api/members/:memberId/uploads/one (한 장)', () => {
+    const KEY =
+      'articles/42/2026-12-13/0f8fad5b-d9cb-469f-a165-70867728950e.jpg';
+    const delOne = (
+      memberId: string,
+      key: string | null,
+      headers: Record<string, string> = {},
+    ) =>
+      fetch(
+        `http://127.0.0.1:${port}/api/members/${memberId}/uploads/one` +
+          (key === null ? '' : `?key=${encodeURIComponent(key)}`),
+        { method: 'DELETE', headers },
+      );
+
+    it('키가 없거나 회원 토큰이면 403', async () => {
+      expect((await delOne('42', KEY)).status).toBe(403);
+      expect(
+        (
+          await delOne('42', KEY, {
+            Authorization: `Bearer ${token('42')}`,
+          })
+        ).status,
+      ).toBe(403);
+      expect(deleted).toEqual([]);
+    });
+
+    it('그 회원 폴더의 키면 204 로 한 장 지운다', async () => {
+      const res = await delOne('42', KEY, {
+        'X-Room-Key': QA_ENV.ROOM_RESULT_KEY,
+      });
+      expect(res.status).toBe(204);
+      expect(deleted).toEqual([`42:${KEY}`]);
+    });
+
+    it.each([
+      ['다른 회원 폴더', KEY.replace('articles/42/', 'articles/43/')],
+      ['경로 조작', 'articles/42/../43/2026-12-13/a.jpg'],
+      ['키 없음', null],
+    ])('%s 이면 400 이고 지우지 않는다', async (_n, key) => {
+      const res = await delOne('42', key, {
+        'X-Room-Key': QA_ENV.ROOM_RESULT_KEY,
+      });
+      expect(res.status).toBe(400);
+      expect(deleted).toEqual([]);
+    });
   });
 });
