@@ -91,6 +91,18 @@ const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
 export const BREAKFAST_FROM_HOUR = 5;
 export const BREAKFAST_TO_HOUR = 10;
 
+/**
+ * 약속 시각 문자열을 ms 로 읽는다. Spring 은 시간대 없는 LocalDateTime("2026-12-13T08:00")을 보내는데,
+ * Date.parse 는 이것을 서버 시간대(컨테이너는 UTC)로 읽어 9시간 어긋난다. 시간대가 없으면 한국 시각으로 본다
+ */
+export function parseMeetingMs(iso: string | null | undefined): number {
+  if (!iso) return Number.NaN;
+  const s = iso.trim();
+  const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(s);
+  const withZone = !hasZone && /T\d{2}:\d{2}/.test(s) ? `${s}+09:00` : s;
+  return Date.parse(withZone);
+}
+
 /** 그 시각이 한국 시각 아침(5시~10시 전)인가. 서버 시간대와 상관없다 */
 export function isBreakfastAt(ms: number): boolean {
   if (!Number.isFinite(ms)) return false;

@@ -4,6 +4,7 @@ import {
   BREAKFAST_HEAVY,
   heavyForBreakfast,
   isBreakfastAt,
+  parseMeetingMs,
 } from './breakfast-heavy';
 import { profileOf } from '../services/menu-candidates';
 
@@ -38,5 +39,15 @@ describe('아침에 뒤로 보내는 무거운 메뉴(breakfast-heavy)', () => {
     expect(isBreakfastAt(Date.parse('2026-12-12T09:59:00+09:00'))).toBe(true);
     expect(isBreakfastAt(Date.parse('2026-12-12T10:00:00+09:00'))).toBe(false);
     expect(isBreakfastAt(Number.NaN)).toBe(false);
+  });
+
+  it('시간대 없는 약속 시각은 한국 시각, 시간대가 있으면 그대로 읽는다', () => {
+    const kst = Date.parse('2026-12-13T08:00:00+09:00');
+    expect(parseMeetingMs('2026-12-13T08:00')).toBe(kst);
+    expect(parseMeetingMs('2026-12-13T08:00:00')).toBe(kst);
+    expect(parseMeetingMs('2026-12-13T08:00:00+09:00')).toBe(kst);
+    expect(parseMeetingMs('2026-12-12T23:00:00Z')).toBe(kst);
+    expect(parseMeetingMs(undefined)).toBeNaN();
+    expect(parseMeetingMs('아무 글자')).toBeNaN();
   });
 });

@@ -13,7 +13,7 @@ import {
   MENU_RECOMMEND_TOP_K,
 } from './menu-candidates';
 import { placeMenus } from '../data/place-menu';
-import { isBreakfastAt } from '../data/breakfast-heavy';
+import { isBreakfastAt, parseMeetingMs } from '../data/breakfast-heavy';
 import { toKstOffsetDateTime } from 'src/domain/room/services/meeting-time';
 
 @Injectable()
@@ -218,7 +218,7 @@ export class MenuService extends BaseService<MenuStore> {
       room?.meetingAt,
       toKstOffsetDateTime(final?.date, final?.time),
     ]) {
-      const ms = iso ? Date.parse(iso) : Number.NaN;
+      const ms = parseMeetingMs(iso);
       if (Number.isFinite(ms)) return ms;
     }
     return this.now();

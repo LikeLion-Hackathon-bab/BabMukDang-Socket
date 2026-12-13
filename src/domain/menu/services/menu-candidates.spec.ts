@@ -970,6 +970,20 @@ describe('아침 메뉴판(약속 시각이 한국 시각 5시~10시 전)', () =
     expect(b[0].label).toBe('양념치킨');
   });
 
+  it('Spring 이 보내는 시간대 없는 약속 시각은 한국 시각으로 읽는다', async () => {
+    // Spring 은 LocalDateTime 문자열("2026-12-13T08:00")을 보낸다. 서버가 UTC 여도 아침 8시 약속이다
+    const morning = roomWith('2026-12-13T08:00');
+    morning.svc.now = () => Date.parse('2026-12-12T22:00:00+09:00');
+    const a = await morning.build();
+    expect(a.some((m) => heavyForBreakfast(m.code))).toBe(false);
+
+    // 저녁 8시 약속은 UTC 로 잘못 읽으면 아침 5시가 되어 무거운 메뉴가 빠졌다
+    const evening = roomWith('2026-12-12T20:00:00');
+    evening.svc.now = () => Date.parse('2026-12-12T07:00:00+09:00');
+    const b = await evening.build();
+    expect(b[0].label).toBe('양념치킨');
+  });
+
   it('약속 시각을 모르면 지금 시각으로 본다', async () => {
     const r = roomWith();
     r.svc.now = () => Date.parse('2026-12-12T07:00:00+09:00');
