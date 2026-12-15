@@ -1,6 +1,6 @@
 // uploads.service.ts
 import { v4 as uuid } from 'uuid';
-import { S3Service } from './s3.service';
+import { OWNER_DOC_PREFIX, S3Service } from './s3.service';
 import { CdnService } from './cdn.service';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { MAX_UPLOAD_BYTES } from '../dto/presign.dto';
@@ -50,6 +50,23 @@ export class UploadsService {
     );
     const cdnUrl = this.cdn.publicUrl(key);
     return { key, putUrl, cdnUrl };
+  }
+
+  /**
+   * 사장님 사업자등록증 같은 비공개 서류(#318). CDN 주소를 돌려주지 않는다.
+   * 화면은 키만 Spring 에 보내고, 운영자는 짧은 서명 주소로만 본다.
+   */
+  async presignForOwnerDoc(opts: PresignInput) {
+    check(opts);
+    const ext = mimeToExt(opts.contentType);
+    const key = `${OWNER_DOC_PREFIX}/${opts.userId}/${new Date().toISOString().slice(0, 10)}/${uuid()}.${ext}`;
+    const putUrl = await this.s3.createOwnerDocPresignedPutUrl(
+      key,
+      opts.contentType,
+      opts.size,
+      300,
+    );
+    return { key, putUrl };
   }
 
   async presignForProfile(opts: PresignInput) {

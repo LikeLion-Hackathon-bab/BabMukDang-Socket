@@ -27,7 +27,13 @@ describe('탈퇴 회원 사진 원본 삭제', () => {
   it('회원 접두어 아래 파일만 찾아 페이지마다 지운다', async () => {
     send.mockImplementation((cmd: unknown) => {
       if (cmd instanceof ListObjectsV2Command) {
-        const { Bucket, ContinuationToken } = cmd.input;
+        const { Bucket, ContinuationToken, Prefix } = cmd.input;
+        // 사장님 서류(owner-docs/)도 같은 글 사진 버킷에서 지운다(#318)
+        if (Prefix === 'owner-docs/7/')
+          return {
+            Contents: [{ Key: 'owner-docs/7/c.jpg' }],
+            IsTruncated: false,
+          };
         if (Bucket === 'article-bucket' && !ContinuationToken)
           return {
             Contents: [{ Key: 'articles/7/a.jpg' }],
@@ -46,7 +52,7 @@ describe('탈퇴 회원 사진 원본 삭제', () => {
 
     const n = await new S3Service().deleteMemberUploads('7');
 
-    expect(n).toBe(2);
+    expect(n).toBe(3);
     const lists = send.mock.calls
       .map(([c]) => c as unknown)
       .filter(
@@ -55,6 +61,7 @@ describe('탈퇴 회원 사진 원본 삭제', () => {
     expect(lists.map((c) => c.input.Prefix)).toEqual([
       'articles/7/',
       'articles/7/',
+      'owner-docs/7/',
       'profiles/7/',
     ]);
     const deletes = send.mock.calls
@@ -62,10 +69,10 @@ describe('탈퇴 회원 사진 원본 삭제', () => {
       .filter(
         (c): c is DeleteObjectsCommand => c instanceof DeleteObjectsCommand,
       );
-    expect(deletes).toHaveLength(2);
+    expect(deletes).toHaveLength(3);
     expect(
       deletes.flatMap((c) => c.input.Delete!.Objects!.map((o) => o.Key)),
-    ).toEqual(['articles/7/a.jpg', 'articles/7/b.jpg']);
+    ).toEqual(['articles/7/a.jpg', 'articles/7/b.jpg', 'owner-docs/7/c.jpg']);
   });
 
   it('숫자가 아닌 회원번호는 아무것도 지우지 않는다', async () => {

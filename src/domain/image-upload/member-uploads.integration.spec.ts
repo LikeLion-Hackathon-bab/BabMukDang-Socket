@@ -24,6 +24,8 @@ describe('DELETE /api/members/:memberId/uploads', () => {
           deleted.push(`${memberId}:${key}`);
           return Promise.resolve();
         },
+        createOwnerDocViewUrl: (memberId: string, key: string) =>
+          Promise.resolve(`https://s3.test/${key}?signed=${memberId}`),
       }),
     ));
   });
@@ -128,6 +130,61 @@ describe('DELETE /api/members/:memberId/uploads', () => {
       });
       expect(res.status).toBe(400);
       expect(deleted).toEqual([]);
+    });
+  });
+  describe('GET /api/members/:memberId/uploads/owner-doc-url (등록증 보기, #318)', () => {
+    const DOC =
+      'owner-docs/42/2026-12-16/0f8fad5b-d9cb-469f-a165-70867728950e.jpg';
+    const view = (
+      memberId: string,
+      key: string,
+      headers: Record<string, string> = {},
+    ) =>
+      fetch(
+        `http://127.0.0.1:${port}/api/members/${memberId}/uploads/owner-doc-url?key=${encodeURIComponent(key)}`,
+        { headers },
+      );
+
+    it('키가 없거나 회원 토큰이면 403', async () => {
+      expect((await view('42', DOC)).status).toBe(403);
+      expect(
+        (await view('42', DOC, { Authorization: `Bearer ${token('42')}` }))
+          .status,
+      ).toBe(403);
+    });
+
+    it('그 회원 서류 키면 5분짜리 서명 주소를 준다', async () => {
+      const res = await view('42', DOC, {
+        'X-Room-Key': QA_ENV.ROOM_RESULT_KEY,
+      });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({
+        url: `https://s3.test/${DOC}?signed=42`,
+        expiresIn: 300,
+      });
+    });
+
+    it.each([
+      ['다른 회원', DOC.replace('owner-docs/42/', 'owner-docs/43/')],
+      ['글 사진', DOC.replace('owner-docs/', 'articles/')],
+      ['경로 조작', 'owner-docs/42/../43/2026-12-16/a.jpg'],
+    ])('%s 키면 400', async (_n, key) => {
+      const res = await view('42', key, {
+        'X-Room-Key': QA_ENV.ROOM_RESULT_KEY,
+      });
+      expect(res.status).toBe(400);
+    });
+
+    it('서류 키 한 장 지우기도 받는다', async () => {
+      const res = await fetch(
+        `http://127.0.0.1:${port}/api/members/42/uploads/one?key=${encodeURIComponent(DOC)}`,
+        {
+          method: 'DELETE',
+          headers: { 'X-Room-Key': QA_ENV.ROOM_RESULT_KEY },
+        },
+      );
+      expect(res.status).toBe(204);
+      expect(deleted).toEqual([`42:${DOC}`]);
     });
   });
 });
