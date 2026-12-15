@@ -87,6 +87,27 @@ describe('업로드 서명 발급', () => {
     expect(params).not.toContain('x-amz-sdk-checksum-algorithm');
   });
 
+  it('사장님 서류는 owner-docs/ 키와 올리기 주소만 주고 CDN 주소는 주지 않는다(#318)', async () => {
+    expect(
+      (
+        await presign('presign-owner-doc', {
+          contentType: 'image/jpeg',
+          size: 1234,
+        })
+      ).status,
+    ).toBe(401);
+    const res = await presign(
+      'presign-owner-doc',
+      { contentType: 'image/jpeg', size: 1234 },
+      `Bearer ${token('43')}`,
+    );
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as Record<string, string>;
+    expect(Object.keys(body).sort()).toEqual(['key', 'putUrl']);
+    expect(body.key).toMatch(/^owner-docs\/43\/\d{4}-\d{2}-\d{2}\/.+\.jpg$/);
+    expect(new URL(body.putUrl).pathname).toContain('/owner-docs/43/');
+  });
+
   it('이미지가 아니거나 크기가 없거나 10MB 를 넘으면 400', async () => {
     const auth = `Bearer ${token('42')}`;
     expect(

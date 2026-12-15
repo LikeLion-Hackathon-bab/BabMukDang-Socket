@@ -1,7 +1,11 @@
 // uploads.controller.ts
 import { Body, Controller, Post, Req, UseGuards } from '@nestjs/common';
 import { UploadsService } from '../service/uploads.service';
-import { PresignArticleDto, PresignProfileDto } from '../dto/presign.dto';
+import {
+  PresignArticleDto,
+  PresignOwnerDocDto,
+  PresignProfileDto,
+} from '../dto/presign.dto';
 import { HttpJwtGuard, type AuthedRequest } from '../http-jwt.guard';
 import { UploadRateGuard } from '../upload-rate.guard';
 
@@ -22,6 +26,19 @@ export class UploadsController {
       size: dto.size,
     });
     return { key, putUrl, cdnUrl }; // 프론트가 이 cdnUrl을 그대로 ArticlePostRequest.imageUrl에 사용
+  }
+
+  /** 사장님 사업자등록증(비공개). 키와 올리기 주소만 준다. CDN 주소는 없다(#318) */
+  @Post('presign-owner-doc')
+  async presignOwnerDoc(
+    @Req() req: AuthedRequest,
+    @Body() dto: PresignOwnerDocDto,
+  ) {
+    return this.uploads.presignForOwnerDoc({
+      userId: req.authUserId!,
+      contentType: dto.contentType,
+      size: dto.size,
+    });
   }
 
   @Post('presign-profile')

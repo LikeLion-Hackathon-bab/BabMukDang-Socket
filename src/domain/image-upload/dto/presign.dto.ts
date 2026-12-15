@@ -32,3 +32,4 @@ export class PresignDto {
 
 export class PresignArticleDto extends PresignDto {}
 export class PresignProfileDto extends PresignDto {}
+export class PresignOwnerDocDto extends PresignDto {}

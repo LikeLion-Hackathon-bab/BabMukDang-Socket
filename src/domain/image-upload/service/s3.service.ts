@@ -5,6 +5,7 @@ import {
   ListObjectsV2Command,
   DeleteObjectsCommand,
   DeleteObjectCommand,
+  GetObjectCommand,
   type S3ClientConfig,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
@@ -50,6 +51,19 @@ export function isOwnArticleKey(memberId: string, key: string): boolean {
   if (!/^[1-9][0-9]{0,18}$/.test(memberId)) return false;
   return new RegExp(
     `^articles/${memberId}/\\d{4}-\\d{2}-\\d{2}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.[a-z0-9]{2,5}$`,
+  ).test(key);
+}
+
+/**
+ * 사장님 사업자등록증 같은 비공개 서류 키(#318). 글 사진 버킷 안 owner-docs/ 아래에 두고
+ * CDN 주소를 만들지 않는다. 운영자만 짧은 서명 주소(GET)로 본다.
+ */
+export const OWNER_DOC_PREFIX = 'owner-docs';
+
+export function isOwnOwnerDocKey(memberId: string, key: string): boolean {
+  if (!/^[1-9][0-9]{0,18}$/.test(memberId)) return false;
+  return new RegExp(
+    `^${OWNER_DOC_PREFIX}/${memberId}/\\d{4}-\\d{2}-\\d{2}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.[a-z0-9]{2,5}$`,
   ).test(key);
 }
 
@@ -101,12 +115,47 @@ export class S3Service {
     return url;
   }
 
+  /** 비공개 서류 올리기 서명(PUT). 글 사진 버킷에 두되 CDN 주소는 만들지 않는다(#318) */
+  async createOwnerDocPresignedPutUrl(
+    key: string,
+    contentType: string,
+    size: number,
+    expires = 300,
+  ) {
+    const cmd = new PutObjectCommand({
+      Bucket: this.articleBucket,
+      Key: key,
+      ContentType: contentType,
+      ContentLength: size,
+    });
+    return getSignedUrl(this.articleS3, cmd, {
+      expiresIn: expires,
+      signableHeaders: SIGNED_UPLOAD_HEADERS,
+    });
+  }
+
   /**
-   * 그 회원이 글 사진으로 올린 원본 한 장을 지운다(사장님 등록증 사진 30일 뒤 삭제).
-   * 키는 articles/{회원번호}/{날짜}/{uuid}.{확장자} 모양만 받는다. 없는 파일이어도 성공(여러 번 불러도 같다).
+   * 비공개 서류를 잠깐 볼 수 있는 서명 주소(GET). 운영자 화면에서만 쓴다(#318).
+   * 브라우저·프록시가 저장하지 않게 응답 헤더를 no-store 로 바꾼다.
+   */
+  async createOwnerDocViewUrl(memberId: string, key: string, expires = 300) {
+    if (!isOwnOwnerDocKey(memberId, key)) throw new Error('invalid key');
+    const cmd = new GetObjectCommand({
+      Bucket: this.articleBucket,
+      Key: key,
+      ResponseCacheControl: 'no-store',
+      ResponseContentDisposition: 'inline',
+    });
+    return getSignedUrl(this.articleS3, cmd, { expiresIn: expires });
+  }
+
+  /**
+   * 그 회원이 올린 원본 한 장을 지운다(사장님 등록증 사진 30일 뒤 삭제).
+   * 키는 articles/ 또는 owner-docs/{회원번호}/{날짜}/{uuid}.{확장자} 모양만 받는다. 없는 파일이어도 성공(여러 번 불러도 같다).
    */
   async deleteMemberUpload(memberId: string, key: string): Promise<void> {
-    if (!isOwnArticleKey(memberId, key)) throw new Error('invalid key');
+    if (!isOwnArticleKey(memberId, key) && !isOwnOwnerDocKey(memberId, key))
+      throw new Error('invalid key');
     await this.articleS3.send(
       new DeleteObjectCommand({ Bucket: this.articleBucket, Key: key }),
     );
@@ -114,7 +163,7 @@ export class S3Service {
 
   /**
    * 탈퇴한 회원이 올린 사진 원본을 지운다(개인정보 처리방침: 30일 안에 삭제).
-   * 올릴 때 키가 articles/{회원번호}/..., profiles/{회원번호}/... 라서 접두어로 찾는다.
+   * 올릴 때 키가 articles/{회원번호}/..., owner-docs/{회원번호}/..., profiles/{회원번호}/... 라서 접두어로 찾는다.
    * 여러 번 불러도 결과가 같다. 지운 개수를 돌려준다.
    */
   async deleteMemberUploads(memberId: string): Promise<number> {
@@ -123,6 +172,7 @@ export class S3Service {
     let deleted = 0;
     for (const [client, bucket, prefix] of [
       [this.articleS3, this.articleBucket, `articles/${memberId}/`],
+      [this.articleS3, this.articleBucket, `${OWNER_DOC_PREFIX}/${memberId}/`],
       [this.profileS3, this.profileBucket, `profiles/${memberId}/`],
     ] as const) {
       let token: string | undefined;
