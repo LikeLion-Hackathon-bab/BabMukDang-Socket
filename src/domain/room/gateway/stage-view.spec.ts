@@ -1,5 +1,6 @@
 import type { RoomStoreService } from '../services/room.service';
-import { durationLabel, readyStateOf } from './stage-view';
+import type { StageTimerView } from '../services/stage-clock';
+import { durationLabel, readyStateOf, stageClockOf } from './stage-view';
 
 describe('durationLabel', () => {
   it('1분이 안 되면 초만 적는다', () => {
@@ -42,6 +43,46 @@ describe('readyStateOf', () => {
     expect(readyStateOf(roomService, 'room-1', true)).toEqual({
       readyCount: 0,
       participantCount: 4,
+    });
+  });
+});
+
+describe('stageClockOf', () => {
+  const timer: StageTimerView = {
+    stage: 'menu',
+    stageSeq: 3,
+    deadlineAt: 1_700_000_060_000,
+    serverNow: 1_700_000_000_000,
+    extended: false,
+    extendMs: 30_000,
+    extendsLeft: 2,
+    extendMax: 3,
+    extendPerUser: 1,
+    extendedByUser: { '7': 1 },
+    durationMs: 60_000,
+  };
+  const getStageTimer = jest.fn(() => timer);
+  const roomService = { getStageTimer } as unknown as RoomStoreService;
+
+  it('단계 번호와 마감·연장 정보를 그대로 옮긴다', () => {
+    const rest: Partial<StageTimerView> = { ...timer };
+    delete rest.stage;
+    expect(stageClockOf(roomService, 'room-1')).toEqual(rest);
+    expect(getStageTimer).toHaveBeenCalledWith('room-1');
+  });
+
+  it('단계 이름은 담지 않는다(stage-changed 가 따로 보낸다)', () => {
+    expect(stageClockOf(roomService, 'room-1')).not.toHaveProperty('stage');
+  });
+
+  it('마감이 없는 단계는 deadlineAt·durationMs 를 null 로 보낸다', () => {
+    const idle = { ...timer, deadlineAt: null, durationMs: null };
+    const service = {
+      getStageTimer: () => idle,
+    } as unknown as RoomStoreService;
+    expect(stageClockOf(service, 'room-1')).toMatchObject({
+      deadlineAt: null,
+      durationMs: null,
     });
   });
 });
