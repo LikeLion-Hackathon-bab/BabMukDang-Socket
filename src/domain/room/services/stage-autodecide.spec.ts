@@ -12,6 +12,9 @@ import {
 } from './stage-outcome';
 import type { RoomStore } from '../types/room.type';
 
+// 2026-12-15 12:00 KST
+const BEFORE_DEC_20 = Date.parse('2026-12-15T03:00:00Z');
+
 /**
  * #187 동점·무투표 무한 반복
  * - 같은 단계 다시 고르기는 한 번만. 두 번째에도 안 정해지면 자동으로 정하고 decidedBy 로 알린다
@@ -213,12 +216,21 @@ describe('#187 다시 고르기 한 번 뒤 자동 결정', () => {
   });
 
   it('시간 무투표: 날짜로 돌아가지 않고 시간을 다시 고른다', async () => {
-    const t = setup('invitation', 'time');
-    t.room.final.date = '26. 12. 20';
-    await t.complete();
-    expect(t.store.getStage(t.roomId)).toBe('time');
-    expect(t.changes()[0]).toMatchObject({ stage: 'time', reason: 'no-votes' });
-    expect(t.room.final.date).toBe('26. 12. 20');
+    // 박아 둔 날짜(26. 12. 20)보다 앞선 시각으로 고정한다
+    const now = jest.spyOn(Date, 'now').mockReturnValue(BEFORE_DEC_20);
+    try {
+      const t = setup('invitation', 'time');
+      t.room.final.date = '26. 12. 20';
+      await t.complete();
+      expect(t.store.getStage(t.roomId)).toBe('time');
+      expect(t.changes()[0]).toMatchObject({
+        stage: 'time',
+        reason: 'no-votes',
+      });
+      expect(t.room.final.date).toBe('26. 12. 20');
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it('공통 시간 없음이 두 번이면 가장 많이 되는 시간으로 정하고 장소로', async () => {

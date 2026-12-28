@@ -7,6 +7,9 @@ import {
   STAGE_RETRY_MESSAGES,
 } from './stage-outcome';
 
+// 2026-12-15 12:00 KST
+const BEFORE_DEC_20 = Date.parse('2026-12-15T03:00:00Z');
+
 const logger = { log: () => {}, error: () => {} } as never;
 
 function setup(kind: 'invitation' | 'announcement', stage: string) {
@@ -58,34 +61,40 @@ describe('F55·F60 단계 결과 미확정 시 재선택', () => {
   });
 
   it('(F60) 공통 시간 없음 → 안내와 함께 날짜 단계로 돌아가고 시간 선택을 비운다', async () => {
-    const t = setup('invitation', 'time');
-    const room = t.store.getRoom(t.roomId)!;
-    room.date = {
-      pickedByUser: new Map([
-        ['1', ['26. 12. 20']],
-        ['2', ['26. 12. 20']],
-      ]),
-    };
-    room.time = {
-      pickedByUser: new Map([
-        ['1', ['10:00–11:00']],
-        ['2', ['12:00–13:00']],
-      ]),
-    };
-    room.final.date = '26. 12. 20';
-    room.final.time = ''; // TimeService.calculateFinalTime → undefined
-    await t.complete();
-    expect(t.store.getStage(t.roomId)).toBe('date');
-    expect(room.time).toBeUndefined();
-    expect(room.date.pickedByUser.size).toBe(2);
-    const sc = t.emitted.find((e) => e.ev === 'stage-changed')!.payload;
-    expect(sc).toMatchObject({
-      stage: 'date',
-      reason: 'no-common-time',
-      message: '모두가 가능한 시간대가 없어요. 날짜를 다시 정할게요.',
-    });
-    // 날짜로 돌아가는 다시 고르기는 다음에 자동으로 정한다고 약속하지 않는다
-    expect(sc.autoDecideNext).toBeUndefined();
+    // 박아 둔 날짜(26. 12. 20)보다 앞선 시각으로 고정한다
+    const now = jest.spyOn(Date, 'now').mockReturnValue(BEFORE_DEC_20);
+    try {
+      const t = setup('invitation', 'time');
+      const room = t.store.getRoom(t.roomId)!;
+      room.date = {
+        pickedByUser: new Map([
+          ['1', ['26. 12. 20']],
+          ['2', ['26. 12. 20']],
+        ]),
+      };
+      room.time = {
+        pickedByUser: new Map([
+          ['1', ['10:00–11:00']],
+          ['2', ['12:00–13:00']],
+        ]),
+      };
+      room.final.date = '26. 12. 20';
+      room.final.time = ''; // TimeService.calculateFinalTime → undefined
+      await t.complete();
+      expect(t.store.getStage(t.roomId)).toBe('date');
+      expect(room.time).toBeUndefined();
+      expect(room.date.pickedByUser.size).toBe(2);
+      const sc = t.emitted.find((e) => e.ev === 'stage-changed')!.payload;
+      expect(sc).toMatchObject({
+        stage: 'date',
+        reason: 'no-common-time',
+        message: '모두가 가능한 시간대가 없어요. 날짜를 다시 정할게요.',
+      });
+      // 날짜로 돌아가는 다시 고르기는 다음에 자동으로 정한다고 약속하지 않는다
+      expect(sc.autoDecideNext).toBeUndefined();
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it('공통 날짜 없음 → 날짜 단계 유지', async () => {
